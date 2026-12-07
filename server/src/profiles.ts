@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { readAuth, type AuthInfo } from "./claudeCode.js";
+import { readAuth, setStatusEnv, type AuthInfo } from "./claudeCode.js";
 import { claudeSettings } from "./claudeSettings.js";
 import { globalDb, now } from "./db.js";
 import { claudeHome, hubHome, setExtraConfigDirs, transcriptFile } from "./paths.js";
@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS profiles (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
   config_dir  TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profile_tokens (
+  profile_id  TEXT PRIMARY KEY,
+  token       TEXT NOT NULL,
   created_at  TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS hub_settings (
@@ -99,11 +104,44 @@ export function profileOfSession(sessionId: string): string | null {
   return listProfiles().find((profile) => path.resolve(profile.configDir).toLowerCase() === configDir)?.id ?? null;
 }
 
+/** A long-lived token from `claude setup-token` (setupToken.ts), used instead of the folder's own sign-in. */
+function tokenOf(id: string): string | null {
+  const row = globalDb.prepare("SELECT token FROM profile_tokens WHERE profile_id = ?").get(id) as { token: string } | undefined;
+  return row?.token ?? null;
+}
+
+/** When the account's token was made, never the token itself: what the page is told. */
+export function profileTokenInfo(id: string): { createdAt: string } | null {
+  const row = globalDb.prepare("SELECT created_at FROM profile_tokens WHERE profile_id = ?").get(id) as { created_at: string } | undefined;
+  return row ? { createdAt: row.created_at } : null;
+}
+
+export function saveProfileToken(id: string, token: string): void {
+  const value = String(token ?? "").trim();
+  if (!getProfile(id)) throw new Error("No such account.");
+  if (!/^sk-ant-[\w-]{20,}$/.test(value)) throw new Error("That does not look like a Claude Code token (sk-ant-...).");
+  globalDb
+    .prepare("INSERT INTO profile_tokens (profile_id, token, created_at) VALUES (?, ?, ?) ON CONFLICT(profile_id) DO UPDATE SET token = excluded.token, created_at = excluded.created_at")
+    .run(id, value, now());
+  auth.delete(id);
+}
+
+export function removeProfileToken(id: string): void {
+  globalDb.prepare("DELETE FROM profile_tokens WHERE profile_id = ?").run(id);
+  auth.delete(id);
+}
+
 /** What a session of this account is started with, on top of the hub's own environment. */
 export function profileEnv(id: string): Record<string, string> {
   const profile = getProfile(id);
-  return profile && !profile.builtIn ? { CLAUDE_CONFIG_DIR: profile.configDir } : {};
+  const env: Record<string, string> = profile && !profile.builtIn ? { CLAUDE_CONFIG_DIR: profile.configDir } : {};
+  const token = profile ? tokenOf(profile.id) : null;
+  if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  return env;
 }
+
+// The hub's own check of Claude Code (signed in or not) counts the default account's token too.
+setStatusEnv(() => profileEnv(DEFAULT_PROFILE));
 
 /** The default folder's settings.json, which another account's sessions take as their base. */
 export function sharedSettings(id: string): Record<string, unknown> {
@@ -178,6 +216,7 @@ export function removeProfile(id: string): { folder: string } {
   const profile = getProfile(id);
   if (!profile || profile.builtIn) throw new Error("The default account cannot be removed.");
   globalDb.prepare("DELETE FROM profiles WHERE id = ?").run(id);
+  globalDb.prepare("DELETE FROM profile_tokens WHERE profile_id = ?").run(id);
   if (hubDefaultProfile() === id) setHubDefaultProfile(DEFAULT_PROFILE);
   cache = null;
   return { folder: profile.configDir };
@@ -191,7 +230,7 @@ export async function profileAuth(id: string, fresh = false): Promise<AuthInfo |
   if (!profile) return null;
   const known = auth.get(id);
   if (!fresh && known && Date.now() - known.at < 5 * 60_000) return known.info;
-  const info = await readAuth(profile.builtIn ? undefined : profile.configDir);
+  const info = await readAuth(profile.builtIn ? undefined : profile.configDir, profileEnv(id));
   auth.set(id, { at: Date.now(), info });
   return info;
 }

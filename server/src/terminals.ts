@@ -40,6 +40,8 @@ export interface Terminal {
   stopping?: boolean;
   /** Claude is working a turn (its "esc to interrupt" line shows), read from the screen by watchdog.ts; unset until first read. */
   busy?: boolean;
+  /** The hub's own (`claude setup-token`): no session, so never listed with them. */
+  utility?: boolean;
 }
 
 const BACKLOG_LIMIT = 2 * 1024 * 1024;
@@ -80,7 +82,7 @@ export function childEnv(): Record<string, string> {
   return { ...env, TERM: env.TERM || "xterm-256color", CLAUDER_HUB: "1", FORCE_COLOR: "1" };
 }
 
-export function spawnTerminal(input: { file: string; args: string[]; sessionId: string; token?: string; cols?: number; rows?: number; env?: Record<string, string> }): Terminal {
+export function spawnTerminal(input: { file: string; args: string[]; sessionId: string; token?: string; cols?: number; rows?: number; env?: Record<string, string>; utility?: boolean }): Terminal {
   const cols = input.cols ?? 120;
   const rows = input.rows ?? 32;
   const child = pty.spawn(input.file, input.args, {
@@ -104,6 +106,7 @@ export function spawnTerminal(input: { file: string; args: string[]; sessionId: 
     cols,
     rows,
     screen: new headless.Terminal({ cols, rows, scrollback: 200, allowProposedApi: true }),
+    utility: input.utility,
   };
   terminals.set(terminal.id, terminal);
 
@@ -149,14 +152,14 @@ export function getTerminal(id: string): Terminal | undefined {
 /** The current project's terminal running that session. */
 export function terminalForSession(sessionId: string): Terminal | undefined {
   const projectId = currentProject().id;
-  for (const terminal of terminals.values()) if (terminal.sessionId === sessionId && terminal.projectId === projectId) return terminal;
+  for (const terminal of terminals.values()) if (terminal.sessionId === sessionId && terminal.projectId === projectId && !terminal.utility) return terminal;
   return undefined;
 }
 
 /** The current project's terminals. */
 export function listTerminals(): Terminal[] {
   const projectId = currentProject().id;
-  return [...terminals.values()].filter((terminal) => terminal.projectId === projectId);
+  return [...terminals.values()].filter((terminal) => terminal.projectId === projectId && !terminal.utility);
 }
 
 /** Every project's, for finding a hook's terminal by its token. */

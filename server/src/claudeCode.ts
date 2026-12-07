@@ -101,6 +101,12 @@ const run = (file: string, args: string[], env?: Record<string, string>) =>
     }
   });
 
+/** Extra environment for the hub's own sign-in check: the default account's token, if it has one (profiles.ts). */
+let statusEnv: () => Record<string, string> = () => ({});
+export function setStatusEnv(get: () => Record<string, string>): void {
+  statusEnv = get;
+}
+
 let status: ClaudeStatus | null = null;
 let checking: Promise<ClaudeStatus> | null = null;
 
@@ -115,7 +121,7 @@ async function check(): Promise<ClaudeStatus> {
   if (!version.ok) {
     return { ...base, problem: "broken", message: `Claude Code at ${found} does not start.`, fix: "npm i -g @anthropic-ai/claude-code" };
   }
-  const auth = await run(found, ["auth", "status"]);
+  const auth = await run(found, ["auth", "status"], statusEnv());
   let loggedIn: boolean | null = null;
   let account: string | null = null;
   const about = { authMethod: null as string | null, org: null as string | null, plan: null as string | null, loginExpiresAt: null as string | null };
@@ -155,11 +161,11 @@ export interface AuthInfo {
   loginExpiresAt: string | null;
 }
 
-export async function readAuth(configDir?: string): Promise<AuthInfo> {
+export async function readAuth(configDir?: string, extraEnv: Record<string, string> = {}): Promise<AuthInfo> {
   const none: AuthInfo = { loggedIn: null, account: null, authMethod: null, org: null, plan: null, loginExpiresAt: null };
   const found = findClaudeCode();
   if (!found) return none;
-  const auth = await run(found, ["auth", "status"], configDir ? { CLAUDE_CONFIG_DIR: configDir } : undefined);
+  const auth = await run(found, ["auth", "status"], { ...extraEnv, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) });
   const text = (value: unknown) => (typeof value === "string" && value ? value : null);
   try {
     const parsed = JSON.parse(auth.out) as Record<string, unknown>;

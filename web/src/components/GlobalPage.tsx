@@ -1,4 +1,4 @@
-import { ArrowRight, BarChart3, Bell, BellOff, CalendarClock, Check, Settings, LogIn, Pencil, RefreshCw, ChevronsLeft, ChevronsRight, FolderGit2, FolderOpen, Inbox, LayoutGrid, Link, ListOrdered, Menu, Plus, Radio, Trash2, VolumeX, Wrench, X } from "lucide-react";
+import { ArrowRight, BarChart3, Bell, BellOff, CalendarClock, Check, KeyRound, Settings, LogIn, Pencil, RefreshCw, ChevronsLeft, ChevronsRight, FolderGit2, FolderOpen, Inbox, LayoutGrid, Link, ListOrdered, Menu, Plus, Radio, Trash2, VolumeX, Wrench, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
@@ -26,6 +26,7 @@ import { ClaudeBanner } from "./ClaudeBanner";
 import { Tooltip } from "./ui/Tooltip";
 import { LivePanel, useLivePanel } from "./LivePanel";
 import { ForeignSessionView } from "./ForeignSessionView";
+import { TokenSetupDialog } from "./TokenSetup";
 
 /** #/global's pages: they reuse the project page names, so the route reads #/global/inbox. */
 const GLOBAL_NAV: Array<{ page: Page; label: string; icon: typeof Inbox }> = [
@@ -410,6 +411,17 @@ function Accounts() {
   };
   const go = useStore((state) => state.go);
   const confirm = useConfirm();
+  const [tokenFor, setTokenFor] = useState<Profile | null>(null);
+  const tokenButton = (profile: Profile) => (
+    <button
+      onClick={() => setTokenFor(profile)}
+      title={profile.token ? `Long-lived token since ${new Date(profile.token.createdAt).toLocaleDateString()}` : "Sign in with a long-lived token (claude setup-token)"}
+      aria-label={`Long-lived token for ${profile.name}`}
+      className={cn("rounded p-0.5 hover:bg-muted hover:text-foreground", profile.token && "text-primary")}
+    >
+      <KeyRound size={11} />
+    </button>
+  );
   if (!info) return <div>Checking...</div>;
   const several = info.profiles.length > 1;
 
@@ -474,6 +486,7 @@ function Accounts() {
             {several && <span className="font-medium text-foreground">{profile.name} </span>}
             {signedOut ? <span className="text-severity-warning">not signed in</span> : profile.auth?.account}
             {about && !signedOut && <span className="text-muted-foreground/70">{` (${about})`}</span>}
+            {profile.token && <span className="text-muted-foreground/70"> · token</span>}
           </span>
         );
         const showUsage = !signedOut && !hiddenUsage.includes(profile.id);
@@ -482,7 +495,10 @@ function Accounts() {
             <div key={profile.id}>
               <div className="group flex min-w-0 items-center gap-1">
                 {line}
-                {!signedOut && <span className="hidden shrink-0 group-hover:flex">{usageToggle(profile)}</span>}
+                <span className="hidden shrink-0 group-hover:flex">
+                  {!signedOut && usageToggle(profile)}
+                  {tokenButton(profile)}
+                </span>
               </div>
               {showUsage && <UsageBars reading={readingOf(profile.id)} loading={Boolean(pending[profile.id])} />}
             </div>
@@ -503,6 +519,7 @@ function Accounts() {
             </button>
             <span className="hidden shrink-0 items-center group-hover:flex">
               {!signedOut && usageToggle(profile)}
+              {tokenButton(profile)}
               <button onClick={() => void signIn(profile)} title="Open a session under it (sign in with /login)" aria-label={`Sign in to ${profile.name}`} className="rounded p-0.5 hover:bg-muted hover:text-foreground">
                 <LogIn size={11} />
               </button>
@@ -529,6 +546,16 @@ function Accounts() {
       <button onClick={add} className="flex items-center gap-1 rounded py-0.5 text-[11px] hover:text-foreground" title="Another Claude account, signed in separately">
         <Plus size={11} /> Add account
       </button>
+      {tokenFor && (
+        <TokenSetupDialog
+          profile={tokenFor}
+          onClose={() => setTokenFor(null)}
+          onSaved={() => {
+            setTokenFor(null);
+            void load(true);
+          }}
+        />
+      )}
     </div>
   );
 }

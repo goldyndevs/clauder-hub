@@ -179,6 +179,8 @@ export interface StartOptions {
   toolset?: Toolset;
   /** The Claude account to start under. Omitted: a resumed session's own, else the project's, else the hub's default. */
   profile?: string;
+  /** A new conversation under this id: a session that never saved anything, started again (under another account). */
+  sessionId?: string;
   cols?: number;
   rows?: number;
 }
@@ -203,8 +205,8 @@ export function startSession(options: StartOptions): Terminal {
     if (running) return running;
   }
 
-  const existing = options.resumeId ? getSessionRow(options.resumeId) : null;
-  const sessionId = options.resumeId ?? randomUUID();
+  const existing = options.resumeId || options.sessionId ? getSessionRow((options.resumeId ?? options.sessionId)!) : null;
+  const sessionId = options.resumeId ?? options.sessionId ?? randomUUID();
   const category = options.category !== undefined ? options.category || null : (existing?.category ?? null);
   const token = nanoid(24);
   const toolset = options.toolset ? normaliseToolset(options.toolset) : existing?.toolset ? normaliseToolset(JSON.parse(existing.toolset)) : defaultToolset();
@@ -326,9 +328,25 @@ async function moveEntry(from: string, to: string): Promise<void> {
 export async function moveSessionToProfile(sessionId: string, profileId: string): Promise<{ terminalId: string | null }> {
   const target = getProfile(profileId);
   if (!target) throw new Error("No such account.");
-  const from = transcriptFile(sessionId);
-  if (!fs.existsSync(from)) throw new Error("This session has nothing saved yet to move.");
   const terminal = terminalForSession(sessionId);
+  const from = transcriptFile(sessionId);
+  if (!fs.existsSync(from)) {
+    // Nothing said yet, so nothing saved: the session just starts again under the other account.
+    if (getSessionRow(sessionId)?.profile === profileId) return { terminalId: terminal?.id ?? null };
+    if (terminal) {
+      terminal.restarting = true;
+      killTerminal(terminal);
+      await waitForExit(terminal);
+    }
+    if (!fs.existsSync(transcriptFile(sessionId))) {
+      db.prepare("UPDATE sessions SET profile = ?, updated_at = ? WHERE id = ?").run(profileId, now(), sessionId);
+      const next = terminal ? startSession({ sessionId, profile: profileId, cols: terminal.cols, rows: terminal.rows }) : null;
+      broadcast("sessions", { sessionId });
+      return { terminalId: next?.id ?? null };
+    }
+    if (terminal) startSession({ resumeId: sessionId, cols: terminal.cols, rows: terminal.rows });
+    throw new Error("It saved its first message just now; try again.");
+  }
   if (profileOfSession(sessionId) === profileId) return { terminalId: terminal?.id ?? null };
   const toDir = path.join(target.configDir, "projects", path.basename(path.dirname(from)));
   const to = path.join(toDir, `${sessionId}.jsonl`);

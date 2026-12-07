@@ -69,7 +69,12 @@ channels (Slack, Telegram, webhooks) that relay what sessions ask.
   (`paths.ts` `transcriptFile`, which looks in every account's folder, as do
   the transcript list and watcher). The account chip under a session's title
   moves it (`sessions.ts` `moveSessionToProfile`: transcript and its folder to
-  the other account's folder, a live one resumed there). The pages that read `~/.claude`
+  the other account's folder, a live one resumed there; one that saved
+  nothing yet just starts again there). An account can instead sign in with a
+  long-lived token (`setupToken.ts`: `claude setup-token` in a `utility`
+  terminal shown in a dialog, the printed token taken from its output and kept
+  in `profile_tokens`, never sent to the page), given to its sessions as
+  `CLAUDE_CODE_OAUTH_TOKEN` by `profileEnv`. The pages that read `~/.claude`
   (inventory, Variables) read the default account's.
 - **A restart picks up where it stopped.** Stopping the hub kills its
   terminals with `stopping` set, so their sessions stay marked live; at the

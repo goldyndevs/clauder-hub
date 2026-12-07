@@ -80,6 +80,11 @@ export const api = {
   createProfile: (name: string) => hubRequest<Profile>("/hub/profiles", { method: "POST", body: JSON.stringify({ name }) }),
   renameProfile: (id: string, name: string) => hubRequest<Profile>(`/hub/profiles/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ name }) }),
   removeProfile: (id: string) => hubRequest<{ folder: string }>(`/hub/profiles/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  startTokenSetup: (id: string) => hubRequest<{ terminalId: string }>(`/hub/profiles/${encodeURIComponent(id)}/setup-token`, { method: "POST" }),
+  tokenSetupState: (id: string) => hubRequest<{ state: "none" | "running" | "saved" | "ended"; terminalId: string | null }>(`/hub/profiles/${encodeURIComponent(id)}/setup-token`),
+  cancelTokenSetup: (id: string) => hubRequest(`/hub/profiles/${encodeURIComponent(id)}/setup-token`, { method: "DELETE" }),
+  saveProfileToken: (id: string, token: string) => hubRequest(`/hub/profiles/${encodeURIComponent(id)}/token`, { method: "PUT", body: JSON.stringify({ token }) }),
+  removeProfileToken: (id: string) => hubRequest(`/hub/profiles/${encodeURIComponent(id)}/token`, { method: "DELETE" }),
   setDefaultProfile: (id: string) => hubRequest<{ defaultId: string }>("/hub/default-profile", { method: "PUT", body: JSON.stringify({ id }) }),
   usageOf: (id: string, fresh = false) =>
     hubRequest<{ profileId: string; at: string; items: Array<{ label: string; percent: number; detail: string }>; error: string | null }>(

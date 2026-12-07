@@ -68,6 +68,8 @@ export interface Profile {
   configDir: string;
   builtIn: boolean;
   auth: AuthInfo | null;
+  /** Signed in with a long-lived token from `claude setup-token`, kept by the hub; the token itself never comes here. */
+  token?: { createdAt: string } | null;
 }
 
 export interface ProfilesInfo {

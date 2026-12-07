@@ -22,7 +22,8 @@ import { closeOpenSessions, getSessionRow, hubUrl, listSessions, moveSessionToPr
 import { resumeOnStart, setResumeOnStart } from "./resume.js";
 import { hubSettings, saveHubSettings } from "./hubSettings.js";
 import { usageOf, usageOfAll } from "./usage.js";
-import { createProfile, hubDefaultProfile, listProfiles, profileAuth, removeProfile, renameProfile, setHubDefaultProfile } from "./profiles.js";
+import { createProfile, hubDefaultProfile, listProfiles, profileAuth, profileTokenInfo, removeProfile, removeProfileToken, renameProfile, saveProfileToken, setHubDefaultProfile } from "./profiles.js";
+import { cancelTokenSetup, startTokenSetup, tokenSetupState } from "./setupToken.js";
 import { killTerminal, terminalForSession } from "./terminals.js";
 import { isPurpose, purposeNote, purposeTitle } from "./purposes.js";
 import { deleteSession, deletionPlan, setSessionTitle } from "./sessionFiles.js";
@@ -199,11 +200,17 @@ hubApi.get(
   "/hub/profiles",
   wrap(async (req) => {
     const fresh = req.query.fresh === "1";
-    const profiles = await Promise.all(listProfiles().map(async (profile) => ({ ...profile, auth: await profileAuth(profile.id, fresh) })));
+    const profiles = await Promise.all(listProfiles().map(async (profile) => ({ ...profile, auth: await profileAuth(profile.id, fresh), token: profileTokenInfo(profile.id) })));
     return { profiles, defaultId: hubDefaultProfile() };
   }),
 );
 hubApi.post("/hub/profiles", wrap((req) => createProfile(req.body?.name)));
+// Sign-in with a long-lived token: `claude setup-token` in a terminal the page shows; the token stays here.
+hubApi.post("/hub/profiles/:id/setup-token", wrap((req) => startTokenSetup(req.params.id)));
+hubApi.get("/hub/profiles/:id/setup-token", wrap((req) => tokenSetupState(req.params.id)));
+hubApi.delete("/hub/profiles/:id/setup-token", wrap((req) => (cancelTokenSetup(req.params.id), {})));
+hubApi.put("/hub/profiles/:id/token", wrap((req) => (saveProfileToken(req.params.id, req.body?.token), { token: profileTokenInfo(req.params.id) })));
+hubApi.delete("/hub/profiles/:id/token", wrap((req) => (removeProfileToken(req.params.id), {})));
 hubApi.put("/hub/profiles/:id", wrap((req) => renameProfile(req.params.id, req.body?.name)));
 hubApi.delete("/hub/profiles/:id", wrap((req) => removeProfile(req.params.id)));
 hubApi.put("/hub/default-profile", wrap((req) => ({ defaultId: setHubDefaultProfile(String(req.body?.id ?? "")) })));
