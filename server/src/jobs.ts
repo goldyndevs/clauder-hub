@@ -1,7 +1,7 @@
 import { Cron } from "croner";
 import { nanoid } from "nanoid";
 import { ClaudeMissing } from "./claudeCode.js";
-import { claudeSettings } from "./claudeSettings.js";
+import { claudeSettings, PERMISSION_MODES } from "./claudeSettings.js";
 import { bindProject, currentProject } from "./context.js";
 import { db, now, parseJson } from "./db.js";
 import { broadcast } from "./events.js";
@@ -254,6 +254,7 @@ interface RunRow {
   session_id: string | null;
   resume: number;
   params: string | null;
+  permission_mode: string | null;
   created_at: string;
   queued_at: string | null;
   started_at: string | null;
@@ -286,18 +287,20 @@ export function listRuns(limit = 100): Run[] {
 }
 
 /** params are the job's parameter values; any left out take their default, a wrong type throws. */
-export function enqueue(input: { job?: Job; source: Run["source"]; payload?: unknown; params?: unknown; prompt?: string; category?: string }): { run: Run; position: number } {
+export function enqueue(input: { job?: Job; source: Run["source"]; payload?: unknown; params?: unknown; prompt?: string; category?: string; permissionMode?: string }): { run: Run; position: number } {
   const params = input.job ? resolveParams(input.job, input.params) : {};
   const prompt = input.job ? renderJobPrompt(input.job.prompt, input.payload, params) : (input.prompt ?? "");
   if (!prompt.trim()) throw new Error("Nothing to run: the prompt is empty.");
+  if (input.permissionMode && !PERMISSION_MODES.includes(input.permissionMode)) throw new Error(`Unknown permission mode '${input.permissionMode}'.`);
   const id = nanoid(10);
-  db.prepare("INSERT INTO runs (id, job_id, source, prompt, category, status, params, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)").run(
+  db.prepare("INSERT INTO runs (id, job_id, source, prompt, category, status, params, permission_mode, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)").run(
     id,
     input.job?.id ?? null,
     input.source,
     prompt,
     input.category ?? input.job?.category ?? "auto",
     Object.keys(params).length ? JSON.stringify(params) : null,
+    input.permissionMode || null,
     now(),
   );
   if (input.job) db.prepare("UPDATE jobs SET last_run_at = ? WHERE id = ?").run(now(), input.job.id);
@@ -415,14 +418,16 @@ function startNext(): boolean {
   try {
     // A resumed run carries on its own conversation; it keeps its unattended mode and toolset from the session row.
     const terminal = next.resume && next.session_id
-      ? startSession({ resumeId: next.session_id, prompt: promptText("typed.resumeRun"), runId: next.id, permissionMode: claudeSettings().runPermissionMode })
+      ? startSession({ resumeId: next.session_id, prompt: promptText("typed.resumeRun"), runId: next.id, permissionMode: next.permission_mode || claudeSettings().runPermissionMode, handedOver: next.permission_mode === "bypassPermissions" })
       : startSession({
       prompt: next.prompt,
       origin: next.source === "manual" ? "queue" : next.source,
       runId: next.id,
       category: next.category || "auto",
       // Unattended runs use their own mode from Claude settings; "" leaves it to the user's settings.
-      permissionMode: claudeSettings().runPermissionMode,
+      permissionMode: next.permission_mode || claudeSettings().runPermissionMode,
+      // Asked for with the run (the Office's), not taken from Claude settings.
+      handedOver: next.permission_mode === "bypassPermissions",
       // A job's own preset; without one, startSession falls back to the default preset.
       toolset: job?.presetId ? getPreset(job.presetId)?.toolset : undefined,
       name: job ? `${job.name} ${new Date().toISOString().slice(0, 16).replace("T", " ")}` : undefined,

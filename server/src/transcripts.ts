@@ -57,6 +57,8 @@ class TranscriptAccumulator {
   usage = new Map<string, Usage>();
   tools = new Map<string, ToolCall>();
   agentCalls = new Map<string, { subagentType: string; description: string; model?: string }>();
+  /** Tool calls that have their result back. */
+  answered = new Set<string>();
   commands = new Map<string, number>();
 
   feed(line: string): void {
@@ -115,6 +117,7 @@ class TranscriptAccumulator {
     for (const part of content) {
       if (part?.type === "tool_result") {
         if (typeof record.timestamp === "string") this.lastToolResultAt = record.timestamp;
+        if (typeof part.tool_use_id === "string") this.answered.add(part.tool_use_id);
         const call = typeof part.tool_use_id === "string" ? this.tools.get(part.tool_use_id) : undefined;
         if (call && part.is_error) call.error = true;
       } else if (part?.type === "text" && typeof part.text === "string" && !record.isMeta && !part.text.startsWith("<")) {
@@ -517,4 +520,36 @@ export function startTranscriptWatcher(intervalMs = 1500): () => void {
   // Ticks for the project that started the watcher.
   const timer = setInterval(bindProject(tick), intervalMs);
   return () => clearInterval(timer);
+}
+
+/** What a session is doing right now: its open tool call, and the subagents whose Agent call has no result yet. */
+export interface ActiveWork {
+  tool: ToolCall | null;
+  subagents: Array<{ id: string; agentType: string; description: string; tool: ToolCall | null; startedAt: string | null }>;
+}
+
+export function activeWork(id: string): ActiveWork | null {
+  const state = stateOf(id);
+  if (!state) return null;
+  refresh(state.file, state.acc);
+  refreshSubagents(state);
+  const open = (calls: ToolCall[]) => [...calls].reverse().find((call) => !call.error) ?? null;
+  const pending = [...state.acc.tools.values()].filter((call) => !state.acc.answered.has(call.id));
+  const subagents: ActiveWork["subagents"] = [];
+  for (const [agentId, sub] of state.subagents) {
+    const toolUseId = sub.meta.toolUseId ?? null;
+    if (!toolUseId || state.acc.answered.has(toolUseId)) continue;
+    const call = state.acc.agentCalls.get(toolUseId);
+    const own = ownTools(state, sub);
+    subagents.push({
+      id: agentId,
+      agentType: sub.meta.agentType ?? call?.subagentType ?? "agent",
+      description: sub.meta.description ?? call?.description ?? "",
+      tool: own.length ? own[own.length - 1] : null,
+      startedAt: sub.acc.startedAt,
+    });
+  }
+  // An Agent call waiting on its subagent says less than the subagent itself.
+  const main = open(pending.filter((call) => call.name !== "Agent" && call.name !== "Task"));
+  return { tool: main ?? open(pending), subagents };
 }

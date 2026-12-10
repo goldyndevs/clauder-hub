@@ -8,6 +8,8 @@ export interface HubSettings {
   resumeOnStart: boolean;
   confirmStop: boolean;
   fullscreen: boolean;
+  /** The Office page is in the menu, with its button beside New session. */
+  office: boolean;
 }
 
 /** The hub's own preferences (the global Settings page), read once for the page. */

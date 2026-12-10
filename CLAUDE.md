@@ -35,6 +35,25 @@ channels (Slack, Telegram, webhooks) that relay what sessions ask.
   `@<project id>`). A bot listens in one place only (`refuseSharedBot`).
   The page shows every project's card, one inbox (`/api/global/*`) and the
   global channels.
+- **The Office (`#/global/office`).** Every project's agents as staff in a
+  canvas pixel office (`web/src/components/OfficePage.tsx`, `office/`;
+  `server/src/office.ts`, `/api/global/office`). A user, plugin or built-in
+  agent is one desk keyed by its name, a project's own `<project id>:<name>`;
+  departments set on the page or guessed by the small model are kept in the
+  global `office_departments`. Live sessions sit at lead desks, subagents come
+  from `transcripts.ts` `activeWork`. Nothing there navigates away: sessions
+  open in a modal (`ForeignSessionView`) and forms take a `scope` (the project
+  they act on, `api` calls with a `projectId`). A filter (this browser) hides
+  projects and kinds of staff; the hub setting `office` hides the page and its
+  button beside New session. Goals (`office_goals`, global) are its kanban:
+  Start opens a session on one (category `auto`, so it reports done), whose
+  done report moves it to review with the summary; Approve ends it, Send back
+  types the feedback into the same session (`typed.officeGoal*` prompts).
+  Everything the Office starts or resumes (goals, sessions, runs, Run now,
+  Set up with Claude) runs `bypassPermissions` with `handedOver`: the caller
+  asked for bypass, so `skipDangerousModePermissionPrompt` goes into that
+  process's `--settings` and Claude Code's warning does not stop it. Bypass
+  from Claude settings (`runPermissionMode`) still shows the warning.
 - **Nothing is installed into Claude Code.** No MCP server, skill, plugin or
   settings file is written. A session gets the hub's hooks with `--settings`
   and its prompt with `--append-system-prompt-file`, per process, from

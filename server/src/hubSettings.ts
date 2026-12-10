@@ -24,6 +24,8 @@ export interface HubSettings {
    * Claude Code's own setting, which it may turn off by itself.
    */
   fullscreen: boolean;
+  /** The Office page (#/global/office) is in the menu, with its button beside New session. */
+  office: boolean;
 }
 
 function flag(key: string, fallback: boolean): boolean {
@@ -38,11 +40,11 @@ function setFlag(key: string, on: boolean): void {
 }
 
 export function hubSettings(): HubSettings {
-  return { resumeOnStart: flag("resumeOnStart", true), confirmStop: flag("confirmStop", true), fullscreen: flag("fullscreen", false) };
+  return { resumeOnStart: flag("resumeOnStart", true), confirmStop: flag("confirmStop", true), fullscreen: flag("fullscreen", false), office: flag("office", true) };
 }
 
 export function saveHubSettings(patch: Partial<HubSettings>): HubSettings {
-  for (const key of ["resumeOnStart", "confirmStop", "fullscreen"] as const) {
+  for (const key of ["resumeOnStart", "confirmStop", "fullscreen", "office"] as const) {
     if (typeof patch[key] === "boolean") setFlag(key, patch[key]);
   }
   return hubSettings();

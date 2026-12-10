@@ -473,3 +473,78 @@ export interface Variable {
   checkable: boolean;
   editable: boolean;
 }
+
+/** A project as the Office page names it. */
+export interface OfficeProject {
+  id: string;
+  name: string;
+}
+
+/** An agent as staff on the Office page: one desk, whichever projects see it. */
+export interface OfficeAgent {
+  /** Its name, or `<project id>:<name>` for a project's own agent. */
+  key: string;
+  name: string;
+  description: string;
+  scope: Scope;
+  model: string | null;
+  /** The project a project's own agent belongs to; null for one every project shares. */
+  project: OfficeProject | null;
+  department: string;
+  /** Where the department came from: set on the page, the agent's file, built in, or guessed. */
+  source: "set" | "file" | "built-in" | "guess";
+}
+
+export interface OfficeTool {
+  name: string;
+  summary: string;
+}
+
+/** A live session on the Office page: its lead at a desk and the subagents it has out. */
+export interface OfficeSession {
+  id: string;
+  project: OfficeProject;
+  title: string;
+  status: SessionStatus;
+  origin: Session["origin"];
+  runId: string | null;
+  openInteractions: number;
+  tool: OfficeTool | null;
+  /** `agentKey` is the desk the subagent works at: its project's own agent of that name, else the shared one. */
+  subagents: Array<{ id: string; agentType: string; agentKey: string; description: string; tool: OfficeTool | null }>;
+}
+
+export interface OfficeTodayItem {
+  key: string;
+  project: OfficeProject;
+  jobId: string | null;
+  name: string;
+  at: string;
+  source: string;
+  status: "upcoming" | "queued" | "running" | "done" | "stopped" | "cancelled";
+  runId: string | null;
+  sessionId: string | null;
+}
+
+/** Work handed to a project from the Office's goals board. */
+export interface OfficeGoal {
+  id: string;
+  project: OfficeProject;
+  title: string;
+  criteria: string;
+  /** todo: not started; doing: its session works on it; review: the session reported done; done: approved. */
+  status: "todo" | "doing" | "review" | "done";
+  sessionId: string | null;
+  session: { status: string; live: boolean } | null;
+  summary: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Office {
+  agents: OfficeAgent[];
+  departments: string[];
+  sessions: OfficeSession[];
+  today: OfficeTodayItem[];
+  goals: OfficeGoal[];
+}

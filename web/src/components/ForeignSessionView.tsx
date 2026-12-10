@@ -12,7 +12,8 @@ import { Button } from "./ui/Button";
  * project for the rest (activity, interactions, toolset). Everything it does
  * names the session's own project, never the one the sidebar shows.
  */
-export function ForeignSessionView({ projectId, id }: { projectId: string; id: string }) {
+/** `extra` adds buttons to the header after "Its project", such as a modal's close. */
+export function ForeignSessionView({ projectId, id, extra, permissionMode }: { projectId: string; id: string; extra?: React.ReactNode; permissionMode?: string }) {
   const sessions = useLive(() => api.sessionsIn(projectId), ["sessions"], projectId);
   const switchToSession = useStore((state) => state.switchToSession);
   const session = sessions.data?.find((item) => item.id === id) ?? null;
@@ -29,7 +30,7 @@ export function ForeignSessionView({ projectId, id }: { projectId: string; id: s
   const decided = useRef(false);
   const resume = async () => {
     setOpening("starting");
-    const started = await attempt(() => api.resumeSessionIn(projectId, id));
+    const started = await attempt(() => api.resumeSessionIn(projectId, id, { permissionMode }));
     setOpening(started ? "idle" : "failed");
     reload();
   };
@@ -53,9 +54,12 @@ export function ForeignSessionView({ projectId, id }: { projectId: string; id: s
         resuming={opening === "starting"}
         onChanged={reload}
         extra={
+          <>
           <Button onClick={() => switchToSession(projectId, id)} title="Switch to its project, with its activity, interactions and toolset" aria-label="Open in its project">
             <span className="hidden sm:inline">Its project</span> <ArrowRight size={12} />
           </Button>
+          {extra}
+          </>
         }
       />
       <div className="min-h-0 flex-1 p-2 sm:p-3">

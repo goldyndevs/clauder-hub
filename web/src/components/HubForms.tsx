@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { attempt, useLive } from "../lib/store";
 import type { Category, Channel, ChannelKindInfo, Job, JobParam, PurposeKind } from "../lib/types";
-import { usePurpose } from "../lib/usePurpose";
+import { usePurpose, type FormScope } from "../lib/usePurpose";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
 import { Field } from "./ui/Field";
@@ -28,6 +28,7 @@ function FormDialog({
   onClose,
   children,
   maxWidth = "max-w-lg",
+  scope,
 }: {
   title: string;
   description?: string;
@@ -41,8 +42,10 @@ function FormDialog({
   onClose: () => void;
   children: ReactNode;
   maxWidth?: string;
+  /** Another project than the open one: its name leads the description. */
+  scope?: FormScope;
 }) {
-  const { starting, start } = usePurpose();
+  const { starting, start } = usePurpose(scope);
   const [saving, setSaving] = useState(false);
   const save = async () => {
     if (saving || !canSave) return;
@@ -60,7 +63,7 @@ function FormDialog({
       open
       onOpenChange={(open) => !open && onClose()}
       title={title}
-      description={description}
+      description={scope ? `In ${scope.name}. ${description ?? ""}`.trim() : description}
       maxWidth={maxWidth}
       disableOutsideClose
       footer={
@@ -92,8 +95,8 @@ function FormDialog({
 }
 
 /** "auto" plus the project's categories. */
-function CategorySelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const categories = useLive(() => api.categories(), []);
+function CategorySelect({ value, onChange, projectId }: { value: string; onChange: (value: string) => void; projectId?: string }) {
+  const categories = useLive(() => api.categories(projectId), []);
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectItem value="auto">auto (Claude picks)</SelectItem>
@@ -130,8 +133,8 @@ const fromParamDraft = (param: ParamDraft): JobParam => ({
 });
 
 /** Create a job, or edit the one given. */
-export function JobForm({ job, onClose }: { job?: Job; onClose: () => void }) {
-  const presets = useLive(() => api.presets(), []);
+export function JobForm({ job, onClose, scope }: { job?: Job; onClose: () => void; scope?: FormScope }) {
+  const presets = useLive(() => api.presets(scope?.id), []);
   const [name, setName] = useState(job?.name ?? "");
   const [kind, setKind] = useState<Job["kind"]>(job?.kind ?? "cron");
   const [schedule, setSchedule] = useState(job?.schedule ?? "0 9 * * 1-5");
@@ -162,7 +165,8 @@ export function JobForm({ job, onClose }: { job?: Job; onClose: () => void }) {
       targetId={job?.id}
       draft={value}
       canSave={canSave}
-      onSave={async () => Boolean(await attempt(() => api.saveJob({ ...(job ? { id: job.id } : {}), ...value() }), "Saved."))}
+      onSave={async () => Boolean(await attempt(() => api.saveJob({ ...(job ? { id: job.id } : {}), ...value() }, scope?.id), "Saved."))}
+      scope={scope}
       onClose={onClose}
       maxWidth="max-w-2xl"
     >
@@ -187,7 +191,7 @@ export function JobForm({ job, onClose }: { job?: Job; onClose: () => void }) {
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Category">
-          <CategorySelect value={category} onChange={setCategory} />
+          <CategorySelect value={category} onChange={setCategory} projectId={scope?.id} />
         </Field>
         <Field label="Toolset preset">
           <Select value={presetId ?? NO_PRESET} onValueChange={(next) => setPresetId(next === NO_PRESET ? null : next)}>
@@ -251,7 +255,7 @@ export function JobForm({ job, onClose }: { job?: Job; onClose: () => void }) {
 // ---- Runs ----
 
 /** One run put on the queue. */
-export function RunForm({ onClose }: { onClose: () => void }) {
+export function RunForm({ onClose, scope }: { onClose: () => void; scope?: FormScope }) {
   const [prompt, setPrompt] = useState("");
   const [category, setCategory] = useState("auto");
   return (
@@ -261,14 +265,15 @@ export function RunForm({ onClose }: { onClose: () => void }) {
       purpose="queue-run"
       draft={() => ({ prompt, category })}
       canSave={Boolean(prompt.trim())}
-      onSave={async () => (await attempt(() => api.queueRun(prompt, category), "Queued.")) !== undefined}
+      onSave={async () => (await attempt(() => api.queueRun(prompt, category, scope?.id, scope?.permissionMode), "Queued.")) !== undefined}
+      scope={scope}
       onClose={onClose}
     >
       <Field label="Prompt">
         <Textarea autoFocus value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={6} placeholder="What the session is asked to do, complete enough to work without anyone at the keyboard." />
       </Field>
       <Field label="Category" hint="What the run must report before it closes.">
-        <CategorySelect value={category} onChange={setCategory} />
+        <CategorySelect value={category} onChange={setCategory} projectId={scope?.id} />
       </Field>
     </FormDialog>
   );

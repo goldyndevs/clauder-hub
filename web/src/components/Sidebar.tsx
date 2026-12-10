@@ -1,4 +1,4 @@
-import { ArrowRight, Bell, BellOff, BookText, Bot, CalendarClock, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Command, Copy, ExternalLink, KeyRound, Layers, LayoutDashboard, ListX, Menu, MessageSquareText, MoreHorizontal, Pencil, Play, Plug, PlugZap, Plus, Puzzle, Radio, Search, SlidersHorizontal, Sparkles, Square, Tags, Trash2, UserRound, Webhook, Wrench, X } from "lucide-react";
+import { ArrowRight, Bell, BellOff, BookText, Bot, Building2, CalendarClock, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Command, Copy, ExternalLink, KeyRound, Layers, LayoutDashboard, ListX, Menu, MessageSquareText, MoreHorizontal, Pencil, Play, Plug, PlugZap, Plus, Puzzle, Radio, Search, SlidersHorizontal, Sparkles, Square, Tags, Trash2, UserRound, Webhook, Wrench, X } from "lucide-react";
 import { GitStatus } from "./GitStatus";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { attempt, openWindow, useStore, type Page } from "../lib/store";
 import type { PurposeKind, Session } from "../lib/types";
 import { usePurpose } from "../lib/usePurpose";
+import { useHubSettingsData } from "../lib/hubSettings";
 import { useProfileList } from "../lib/profiles";
 import { FileTree } from "./FileTree";
 import { LogoLink, ProjectSwitcher, RecentProjects, TitleLink } from "./Projects";
@@ -201,6 +202,7 @@ function NewSessionButton({ beside, size = "sm", full = false }: { beside: numbe
   const { starting: startingTask, start } = usePurpose();
   const accounts = useProfileList();
   const [open, setOpen] = useState(false);
+  const office = useHubSettingsData()?.office !== false;
   const busy = starting || startingTask;
   const pick = (run: () => Promise<void>) => {
     setOpen(false);
@@ -256,6 +258,11 @@ function NewSessionButton({ beside, size = "sm", full = false }: { beside: numbe
           </button>
         ))}
       </Popover>
+      {office && (
+        <Button size={size} className="ml-1.5 px-2" title="Office: every project's agents at work" aria-label="Office" onClick={() => (window.location.hash = "#/global/office")}>
+          <Building2 size={14} />
+        </Button>
+      )}
     </div>
   );
 }

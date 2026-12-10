@@ -64,8 +64,17 @@ function SwitchingBar() {
   );
 }
 
+/** The Office is one page for every project: a project's #/<id>/office goes there. */
+function ToGlobalOffice() {
+  useEffect(() => {
+    window.location.hash = "#/global/office";
+  }, []);
+  return null;
+}
+
 const PAGE_VIEW: Record<Page, () => ReactNode> = {
   overview: () => <OverviewPage />,
+  office: () => <ToGlobalOffice />,
   inbox: () => <InboxPage />,
   automation: () => <AutomationPage />,
   instructions: () => <InstructionsPage />,

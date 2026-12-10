@@ -20,10 +20,11 @@ function landingSession(sessions: Session[]): Session | null {
   );
 }
 
-export type Topic = "sessions" | "transcript" | "interactions" | "runs" | "jobs" | "mcp" | "channels" | "files" | "projects";
+export type Topic = "sessions" | "transcript" | "interactions" | "runs" | "jobs" | "mcp" | "channels" | "files" | "projects" | "office";
 
 export const PAGES = [
   "overview",
+  "office",
   "inbox",
   "automation",
   "instructions",
@@ -126,7 +127,7 @@ export function openWindow(view: View): void {
   window.open(`${location.origin}${location.pathname}${hashOf(projectId, view, true)}`, name, "popup,width=1280,height=820");
 }
 
-const NO_TICKS: Record<Topic, number> = { sessions: 0, transcript: 0, interactions: 0, runs: 0, jobs: 0, mcp: 0, channels: 0, files: 0, projects: 0 };
+const NO_TICKS: Record<Topic, number> = { sessions: 0, transcript: 0, interactions: 0, runs: 0, jobs: 0, mcp: 0, channels: 0, files: 0, projects: 0, office: 0 };
 
 /** What switching to a project reads, read again after this long. */
 const PREFETCH_FRESH = 10_000;

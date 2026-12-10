@@ -9,6 +9,8 @@ import type {
   GlobalProject,
   LiveProject,
   Health,
+  Office,
+  OfficeGoal,
   ProjectInfo,
   Interaction,
   Inventory,
@@ -37,6 +39,13 @@ import { projectApi } from "./project";
 function request<T>(url: string, init?: RequestInit): Promise<T> {
   return call<T>(`${projectApi()}${url}`, init);
 }
+
+/** A call to the given project's API, or the open one's without an id (the Office page acts on any project). */
+function requestIn<T>(projectId: string | undefined, url: string, init?: RequestInit): Promise<T> {
+  return projectId ? call<T>(`/api/p/${encodeURIComponent(projectId)}${url}`, init) : request<T>(url, init);
+}
+const sendIn = <T,>(projectId: string | undefined, method: string, url: string, body?: unknown) =>
+  requestIn<T>(projectId, url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
 /** A call to the hub's own API: projects, folders. */
 function hubRequest<T>(url: string, init?: RequestInit): Promise<T> {
@@ -92,9 +101,9 @@ export const api = {
     ),
   usage: (fresh = false) =>
     hubRequest<Array<{ profileId: string; at: string; items: Array<{ label: string; percent: number; detail: string }>; error: string | null }>>(`/hub/usage${fresh ? "?fresh=1" : ""}`),
-  hubSettings: () => hubRequest<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean }>("/hub/settings"),
-  saveHubSettings: (patch: Partial<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean }>) =>
-    hubRequest<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean }>("/hub/settings", { method: "PUT", body: JSON.stringify(patch) }),
+  hubSettings: () => hubRequest<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean; office: boolean }>("/hub/settings"),
+  saveHubSettings: (patch: Partial<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean; office: boolean }>) =>
+    hubRequest<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean; office: boolean }>("/hub/settings", { method: "PUT", body: JSON.stringify(patch) }),
   resumeOnStart: () => hubRequest<{ on: boolean }>("/hub/resume-on-start"),
   setResumeOnStart: (on: boolean) => hubRequest<{ on: boolean }>("/hub/resume-on-start", { method: "PUT", body: JSON.stringify({ on }) }),
   projects: () => hubRequest<ProjectInfo[]>("/projects"),
@@ -107,11 +116,21 @@ export const api = {
   globalOverview: () => hubRequest<GlobalProject[]>("/global/overview"),
   globalInbox: () => hubRequest<GlobalInboxItem[]>("/global/inbox"),
   globalLive: () => hubRequest<LiveProject[]>("/global/live"),
+  globalOffice: () => hubRequest<Office>("/global/office"),
+  addGoal: (goal: { projectId: string; title: string; criteria: string }) => hubRequest<{ id: string }>("/global/office/goals", { method: "POST", body: JSON.stringify(goal) }),
+  editGoal: (id: string, patch: Partial<{ title: string; criteria: string; status: OfficeGoal["status"] }>) =>
+    hubRequest(`/global/office/goals/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
+  deleteGoal: (id: string) => hubRequest(`/global/office/goals/${id}`, { method: "DELETE" }),
+  startGoal: (id: string, size: TerminalSize) => hubRequest<{ sessionId: string }>(`/global/office/goals/${id}/start`, { method: "POST", body: JSON.stringify(size) }),
+  sendBackGoal: (id: string, feedback: string, size: TerminalSize) =>
+    hubRequest<{ sessionId: string }>(`/global/office/goals/${id}/send-back`, { method: "POST", body: JSON.stringify({ feedback, ...size }) }),
+  /** An agent (by its key) moved to a department on the Office page; empty for automatic. */
+  setOfficeDepartment: (agent: string, department: string) => hubRequest("/global/office/department", { method: "PUT", body: JSON.stringify({ agent, department }) }),
   /** Off the live panel's list, the running ones stopped. */
   closeOpenSessions: (projectId: string, ids: string[]) =>
     call(`/api/p/${encodeURIComponent(projectId)}/open-sessions/close`, { method: "POST", body: JSON.stringify({ ids }) }),
   /** A plain session in any project, not only the open one (the live panel). */
-  startSessionIn: (projectId: string, size: TerminalSize) =>
+  startSessionIn: (projectId: string, size: TerminalSize & { permissionMode?: string }) =>
     call<{ sessionId: string; terminalId: string }>(`/api/p/${encodeURIComponent(projectId)}/sessions`, { method: "POST", body: JSON.stringify(size) }),
   setMuted: (projectId: string, muted: boolean) => hubRequest(`/global/muted/${encodeURIComponent(projectId)}`, { method: "PUT", body: JSON.stringify({ muted }) }),
   answerIn: (projectId: string, id: string, answer: string) =>
@@ -131,10 +150,10 @@ export const api = {
   startSession: (body: { prompt?: string; category?: string; name?: string; permissionMode?: string; profile?: string } & TerminalSize) =>
     post<{ sessionId: string; terminalId: string }>("/sessions", body),
   /** Opens a Claude session for one configuration task; a form hands over what it had as the draft. */
-  startPurpose: (kind: PurposeKind, targetId?: string, size: TerminalSize = {}, draft?: Record<string, unknown>) =>
-    post<{ sessionId: string; terminalId: string }>("/purpose-sessions", { kind, targetId, draft, ...size }),
+  startPurpose: (kind: PurposeKind, targetId?: string, size: TerminalSize & { permissionMode?: string } = {}, draft?: Record<string, unknown>, projectId?: string) =>
+    sendIn<{ sessionId: string; terminalId: string }>(projectId, "POST", "/purpose-sessions", { kind, targetId, draft, ...size }),
   /** Another project's session resumed without switching to it. */
-  resumeSessionIn: (projectId: string, id: string, size: TerminalSize = {}) =>
+  resumeSessionIn: (projectId: string, id: string, size: TerminalSize & { permissionMode?: string } = {}) =>
     call<{ sessionId: string; terminalId: string }>(`/api/p/${encodeURIComponent(projectId)}/sessions/${id}/resume`, { method: "POST", body: JSON.stringify(size) }),
   moveSessionAccount: (id: string, profile: string, projectId?: string) =>
     projectId
@@ -170,7 +189,7 @@ export const api = {
   inventory: () => request<Inventory>("/inventory"),
   stats: () => request<Stats>("/stats"),
 
-  categories: () => request<Category[]>("/categories"),
+  categories: (projectId?: string) => requestIn<Category[]>(projectId, "/categories"),
   saveCategory: (category: Partial<Category> & { name: string }) =>
     category.id ? put<Category>(`/categories/${category.id}`, category) : post<Category>("/categories", category),
   deleteCategory: (id: string) => del(`/categories/${id}`),
@@ -195,16 +214,17 @@ export const api = {
   deleteChannel: (id: string) => del(`/channels/${id}`),
   testChannel: (id: string) => post(`/channels/${id}/test`),
 
-  jobs: () => request<Job[]>("/jobs"),
-  saveJob: (job: Partial<Job> & { name: string; kind: Job["kind"]; prompt: string }) => (job.id ? put<Job>(`/jobs/${job.id}`, job) : post<Job>("/jobs", job)),
+  jobs: (projectId?: string) => requestIn<Job[]>(projectId, "/jobs"),
+  saveJob: (job: Partial<Job> & { name: string; kind: Job["kind"]; prompt: string }, projectId?: string) =>
+    job.id ? sendIn<Job>(projectId, "PUT", `/jobs/${job.id}`, job) : sendIn<Job>(projectId, "POST", "/jobs", job),
   deleteJob: (id: string) => del(`/jobs/${id}`),
   rotateJobToken: (id: string) => post<Job>(`/jobs/${id}/rotate`),
-  runJob: (id: string, params?: ParamValues) => post(`/jobs/${id}/run`, { params }),
+  runJob: (id: string, params?: ParamValues, projectId?: string, permissionMode?: string) => sendIn(projectId, "POST", `/jobs/${id}/run`, { params, permissionMode }),
 
   runs: () => request<Run[]>("/runs"),
   queueSettings: () => request<{ maxRuns: number; limit: number }>("/queue-settings"),
   saveQueueSettings: (maxRuns: number) => put<{ maxRuns: number; limit: number }>("/queue-settings", { maxRuns }),
-  queueRun: (prompt: string, category: string) => post("/runs", { prompt, category }),
+  queueRun: (prompt: string, category: string, projectId?: string, permissionMode?: string) => sendIn(projectId, "POST", "/runs", { prompt, category, permissionMode }),
   cancelRun: (id: string) => post(`/runs/${id}/cancel`),
   stopRun: (id: string) => post(`/runs/${id}/stop`),
   resumeRun: (id: string) => post<{ position: number }>(`/runs/${id}/resume`),
@@ -217,7 +237,7 @@ export const api = {
   saveVariable: (id: string, value: string) => put<Variable>(`/variables/${id}`, { value }),
   setVariableExpiry: (id: string, expiresAt: string | null) => put<Variable>(`/variables/${id}/expiry`, { expiresAt }),
   checkVariable: (id: string) => post<Variable>(`/variables/${id}/check`),
-  presets: () => request<Preset[]>("/presets"),
+  presets: (projectId?: string) => requestIn<Preset[]>(projectId, "/presets"),
   savePreset: (preset: Partial<Preset> & { name: string; toolset: Toolset }) =>
     preset.id ? put<Preset>(`/presets/${preset.id}`, preset) : post<Preset>("/presets", preset),
   deletePreset: (id: string) => del(`/presets/${id}`),

@@ -173,6 +173,12 @@ export interface StartOptions {
   name?: string;
   /** Omitted: the hub's Claude settings, else whatever the user's settings say. */
   permissionMode?: string;
+  /**
+   * The person asked for bypassPermissions for this one (the Office hands work over that way):
+   * Claude Code's bypass warning is accepted for this process (skipDangerousModePermissionPrompt in
+   * its --settings), so it does not stop on "No, exit". Bypass from Claude settings still shows it.
+   */
+  handedOver?: boolean;
   /** A configuration session's one purpose; kept for its resumes. */
   purpose?: Purpose;
   /** What is turned off. Omitted: what the session had last time, else the default preset. */
@@ -219,7 +225,7 @@ export function startSession(options: StartOptions): Terminal {
   const promptFile = path.join(runDir, `${token}.prompt.md`);
   // Hooks and toolset share one --settings file; their keys never overlap. Another account's
   // sessions also take the default folder's settings.json as their base, so it is shared.
-  fs.writeFileSync(settingsFile, JSON.stringify(mergeSettings(sharedSettings(profile), { ...toolsetSettings(toolset), ...hookSettings(token) }), null, 2), "utf8");
+  fs.writeFileSync(settingsFile, JSON.stringify(mergeSettings(sharedSettings(profile), { ...toolsetSettings(toolset), ...hookSettings(token), ...(options.handedOver ? { skipDangerousModePermissionPrompt: true } : {}) }), null, 2), "utf8");
   const purpose = options.purpose ?? (existing?.purpose ? (JSON.parse(existing.purpose) as Purpose) : null);
   fs.writeFileSync(promptFile, systemPromptFor(category, purpose, existing ? sessionSetup(sessionId) : null), "utf8");
 

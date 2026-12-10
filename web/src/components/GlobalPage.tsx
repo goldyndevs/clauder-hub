@@ -1,4 +1,4 @@
-import { ArrowRight, BarChart3, Bell, BellOff, CalendarClock, Check, KeyRound, Settings, LogIn, Pencil, RefreshCw, ChevronsLeft, ChevronsRight, FolderGit2, FolderOpen, Inbox, LayoutGrid, Link, ListOrdered, Menu, Plus, Radio, Trash2, VolumeX, Wrench, X } from "lucide-react";
+import { ArrowRight, BarChart3, Building2, Bell, BellOff, CalendarClock, Check, KeyRound, Settings, LogIn, Pencil, RefreshCw, ChevronsLeft, ChevronsRight, FolderGit2, FolderOpen, Inbox, LayoutGrid, Link, ListOrdered, Menu, Plus, Radio, Trash2, VolumeX, Wrench, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
@@ -27,10 +27,12 @@ import { Tooltip } from "./ui/Tooltip";
 import { LivePanel, useLivePanel } from "./LivePanel";
 import { ForeignSessionView } from "./ForeignSessionView";
 import { TokenSetupDialog } from "./TokenSetup";
+import { OfficePage } from "./OfficePage";
 
 /** #/global's pages: they reuse the project page names, so the route reads #/global/inbox. */
 const GLOBAL_NAV: Array<{ page: Page; label: string; icon: typeof Inbox }> = [
   { page: "overview", label: "Projects", icon: LayoutGrid },
+  { page: "office", label: "Office", icon: Building2 },
   { page: "inbox", label: "Inbox", icon: Inbox },
   { page: "channels", label: "Channels", icon: Radio },
   { page: "hub-settings", label: "Settings", icon: Settings },
@@ -250,6 +252,13 @@ export function HubSettingsPage() {
       <PageHeader group="Global" title="Settings" description="How the hub behaves, in every project." />
       <section className="divide-y rounded-md border">
         <div className="bg-muted/40 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Layout (this browser)</div>
+        <SettingRow
+          label="Show the Office"
+          hint="Every project's agents as staff in a pixel office, in the global menu and beside New session. For every browser."
+          checked={settings?.office ?? true}
+          disabled={!settings}
+          onChange={(on) => void change({ office: on }, on ? "The Office is back in the menu." : "The Office is hidden.")}
+        />
         <SettingRow
           label="Show the live sessions panel"
           hint="The right sidebar with every project's open sessions. Also the toggle beside the hub's name."
@@ -656,13 +665,16 @@ function GlobalSidebar({ width, collapsed, onToggle, drawer = false }: { width: 
   const inbox = useLive(() => api.globalInbox(), ["projects", "interactions"]);
   const waiting = inbox.data?.length ?? 0;
   const tasks = sessions.filter((session) => session.origin !== "external" || session.live).slice(0, 10);
-  const isActive = (page: Page) => view.kind === "page" && (view.page === page || (page === "overview" && !GLOBAL_NAV.some((item) => item.page === view.page)));
+  const settings = useHubSettingsData();
+  // The Office only while the hub's settings keep it.
+  const nav = GLOBAL_NAV.filter((item) => item.page !== "office" || settings?.office !== false);
+  const isActive = (page: Page) => view.kind === "page" && (view.page === page || (page === "overview" && !nav.some((item) => item.page === view.page)));
 
   if (collapsed) {
     return (
       <aside className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r py-3">
         <LogoLink className="mb-2" />
-        {GLOBAL_NAV.map((item) => (
+        {nav.map((item) => (
           <Tooltip key={item.page} content={`Global · ${item.label}`} side="right" asChild>
             <Button variant="ghost" size="icon" className={cn(isActive(item.page) && "bg-muted text-foreground")} onClick={() => go({ kind: "page", page: item.page })}>
               <item.icon size={15} />
@@ -694,7 +706,7 @@ function GlobalSidebar({ width, collapsed, onToggle, drawer = false }: { width: 
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-3">
         <nav className="px-2">
-          {GLOBAL_NAV.map((item) => (
+          {nav.map((item) => (
             <button
               key={item.page}
               onClick={() => go({ kind: "page", page: item.page })}
@@ -782,6 +794,7 @@ const COLLAPSED_KEY = "clauder-hub:global-sidebar-collapsed";
  */
 export function GlobalShell() {
   const view = useStore((state) => state.view);
+  const settings = useHubSettingsData();
   const left = usePersistentWidth("clauder-hub:sidebar-width", 280, { min: 220, max: 480 });
   const right = usePersistentWidth("clauder-hub:live-panel-width", 260, { min: 200, max: 420 });
   const livePanel = useLivePanel((state) => state.open);
@@ -813,6 +826,8 @@ export function GlobalShell() {
       <SessionView key={view.id} id={view.id} />
     ) : view.kind === "foreign" ? (
       <ForeignSessionView key={`${view.projectId}/${view.id}`} projectId={view.projectId} id={view.id} />
+    ) : view.kind === "page" && view.page === "office" && settings?.office !== false ? (
+      <OfficePage />
     ) : view.kind === "page" && view.page === "inbox" ? (
       <GlobalInbox />
     ) : view.kind === "page" && view.page === "hub-settings" ? (

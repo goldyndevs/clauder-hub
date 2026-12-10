@@ -14,7 +14,8 @@ export type Topic =
   | "mcp"
   | "channels"
   | "files" // the project's files moved through the Files tab; payload { paths }
-  | "projects"; // the hub's project list
+  | "projects" // the hub's project list
+  | "office"; // an agent moved to another department on the Office page
 
 export interface HubEvent {
   topic: Topic;

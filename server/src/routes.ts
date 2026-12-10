@@ -17,6 +17,7 @@ import { deleteSuggestion, installServer, installSuggestion, listSuggestions, sk
 import { currentProject, withProject } from "./context.js";
 import { projectRoot, runDir, toolVersion, transcriptsDir } from "./paths.js";
 import { addProject, allProjects, getProject, listProjects, removeProject, touchProject } from "./projects.js";
+import { addGoal, deleteGoal, editGoal, office, sendBackGoal, setDepartment, startGoal } from "./office.js";
 import { promptDefinitions, renderPrompt, setPrompt } from "./prompts.js";
 import { closeOpenSessions, getSessionRow, hubUrl, listSessions, moveSessionToProfile, openSessionIds, terminalByToken, normaliseSetup, restartSession, sessionSetup, sessionToolset, setSessionSetup, setSessionToolset, startSession, systemPromptFor } from "./sessions.js";
 import { resumeOnStart, setResumeOnStart } from "./resume.js";
@@ -195,6 +196,16 @@ hubApi.get(
   ),
 );
 
+/** #/global/office: every project's agents as staff, its live sessions at lead desks, today's automation. */
+hubApi.get("/global/office", wrap(() => office(acrossProjects)));
+hubApi.put("/global/office/department", wrap((req) => setDepartment(req.body?.agent, req.body?.department)));
+// Goals: work handed to a project's session from the Office board.
+hubApi.post("/global/office/goals", wrap((req) => addGoal(req.body ?? {})));
+hubApi.put("/global/office/goals/:id", wrap((req) => editGoal(req.params.id, req.body ?? {})));
+hubApi.delete("/global/office/goals/:id", wrap((req) => deleteGoal(req.params.id)));
+hubApi.post("/global/office/goals/:id/start", wrap((req) => startGoal(req.params.id, req.body ?? {})));
+hubApi.post("/global/office/goals/:id/send-back", wrap((req) => sendBackGoal(req.params.id, req.body?.feedback, req.body ?? {})));
+
 /** The Claude accounts sessions can run under, who each is signed in as, and the hub's default. */
 hubApi.get(
   "/hub/profiles",
@@ -337,6 +348,7 @@ api.post(
       category: category || null,
       name: name || undefined,
       permissionMode: permissionMode || undefined,
+      handedOver: permissionMode === "bypassPermissions",
       profile: typeof profile === "string" && profile ? profile : undefined,
       origin: "manual",
       cols,
@@ -353,7 +365,7 @@ api.post(
 api.post(
   "/purpose-sessions",
   wrap((req) => {
-    const { kind, targetId, draft, cols, rows } = req.body ?? {};
+    const { kind, targetId, draft, cols, rows, permissionMode } = req.body ?? {};
     const purpose = {
       kind,
       ...(targetId ? { targetId: String(targetId) } : {}),
@@ -367,7 +379,7 @@ api.post(
     // From a form, Claude picks up where the form left off.
     const prompt =
       kind === "add-mcp" ? (entry ? renderPrompt("typed.addMcp", { server: entry.name }) : renderPrompt("typed.addAnyMcp", {})) : purpose.draft ? renderPrompt("typed.fromForm", {}) : undefined;
-    const terminal = startSession({ purpose, prompt, name: `Hub: ${purposeTitle(purpose)}`, origin: "manual", cols, rows });
+    const terminal = startSession({ purpose, prompt, name: `Hub: ${purposeTitle(purpose)}`, origin: "manual", cols, rows, permissionMode: permissionMode || undefined, handedOver: permissionMode === "bypassPermissions" });
     return { sessionId: terminal.sessionId, terminalId: terminal.id };
   }),
 );
@@ -375,8 +387,8 @@ api.post(
 api.post(
   "/sessions/:id/resume",
   wrap((req) => {
-    const { cols, rows } = req.body ?? {};
-    const terminal = startSession({ resumeId: req.params.id, cols, rows });
+    const { cols, rows, permissionMode } = req.body ?? {};
+    const terminal = startSession({ resumeId: req.params.id, cols, rows, permissionMode: permissionMode || undefined, handedOver: permissionMode === "bypassPermissions" });
     return { sessionId: terminal.sessionId, terminalId: terminal.id };
   }),
 );
@@ -584,7 +596,7 @@ api.post(
   wrap((req) => {
     const job = getJob(req.params.id);
     if (!job) throw new Error("No such job.");
-    return enqueue({ job, source: "manual", payload: req.body?.payload ?? {}, params: req.body?.params });
+    return enqueue({ job, source: "manual", payload: req.body?.payload ?? {}, params: req.body?.params, permissionMode: req.body?.permissionMode || undefined });
   }),
 );
 
@@ -613,7 +625,7 @@ api.get("/queue-settings", wrap(() => ({ maxRuns: maxRuns(), limit: MAX_RUNS_LIM
 api.put("/queue-settings", wrap((req) => ({ maxRuns: setMaxRuns(req.body?.maxRuns), limit: MAX_RUNS_LIMIT })));
 api.post("/runs/:id/stop", wrap((req) => stopRun(req.params.id)));
 api.post("/runs/:id/resume", wrap((req) => resumeRun(req.params.id)));
-api.post("/runs", wrap((req) => enqueue({ source: "manual", prompt: String(req.body?.prompt ?? ""), category: req.body?.category || "auto" })));
+api.post("/runs", wrap((req) => enqueue({ source: "manual", prompt: String(req.body?.prompt ?? ""), category: req.body?.category || "auto", permissionMode: req.body?.permissionMode || undefined })));
 api.post("/runs/:id/cancel", wrap((req) => cancelRun(req.params.id)));
 
 // MCP suggestions --------------------------------------------------------
