@@ -10,7 +10,8 @@ import { startWatchdog } from "./watchdog.js";
 import { advance, recoverRuns, startScheduler, stopScheduler } from "./jobs.js";
 import { leftRunning, resumeLeftRunning } from "./resume.js";
 import { claudeHome, hubHome, projectSlug, projectsDir } from "./paths.js";
-import { killProjectTerminals, waitForExit } from "./terminals.js";
+import { hostTerminalsAtStart } from "./ptyHost.js";
+import { adoptTerminals, killProjectTerminals, waitForExit } from "./terminals.js";
 import { startTranscriptWatcher } from "./transcripts.js";
 
 /**
@@ -82,7 +83,8 @@ export function bootGlobal(): Project {
     db: openProjectDb(path.join(root, "hub.db")),
   };
   const stops = withProject(project, () => {
-    const left = leftRunning();
+    const { ended } = adoptTerminals(hostTerminalsAtStart());
+    const left = leftRunning(ended);
     recoverRuns();
     const list = [startTranscriptWatcher(), startInteractionSweeper(), startWatchdog(), stopChannels];
     startChannels({ device: false });
@@ -171,7 +173,9 @@ function boot(row: Row): Project {
   const stops: Array<() => void> = [];
   try {
     withProject(project, () => {
-      const left = leftRunning();
+      const { adopted, ended } = adoptTerminals(hostTerminalsAtStart());
+      if (adopted) console.log(`  running : ${row.name}: ${adopted} session(s) kept running while the hub was stopped`);
+      const left = leftRunning(ended);
       const stranded = recoverRuns();
       if (stranded) console.log(`  note    : ${row.name}: ${stranded} queued run(s) were running when the hub last stopped`);
       stops.push(startTranscriptWatcher(), startInteractionSweeper(), startWatchdog());

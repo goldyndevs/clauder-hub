@@ -15,6 +15,8 @@ import { sessionColour } from "./office/pixel";
 import { buildLayout, drawBackground, drawFrame, T, World, type Actor, type Work } from "./office/world";
 import { PageHeader } from "./Page";
 import { ForeignSessionView } from "./ForeignSessionView";
+import { Dot } from "./LivePanel";
+import { isWaiting, useGlobalLive } from "./Shortcuts";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
 import { Popover } from "./ui/Popover";
@@ -384,7 +386,7 @@ function OfficeMap({
             >
               <Target size={14} />
             </button>
-            <OfficeFilter office={everything} filter={filter} onChange={onFilter} className="h-auto rounded border-2 border-[#202028] bg-[#f8f8f8]/80 p-1 text-[#202028] hover:bg-[#f8f8f8]" />
+            <OfficeFilter office={everything} filter={filter} onChange={onFilter} className="h-auto rounded border-2 border-[#202028] bg-[#f8f8f8]/80 p-1 text-[#202028] hover:bg-[#f8f8f8] hover:text-[#202028]" />
             <button
               type="button"
               className="rounded border-2 border-[#202028] bg-[#f8f8f8]/80 p-1 text-[#202028] hover:bg-[#f8f8f8]"
@@ -433,7 +435,7 @@ function OfficeMap({
             </>
           }
         >
-          <NowBoard sessions={office.sessions} />
+          <NowBoard sessions={office.sessions} hidden={filter.hidden} />
         </Board>
 
         {layout.zones.map((zone) => (
@@ -610,33 +612,67 @@ function TodayBoard({ items, projects, onForm }: { items: OfficeTodayItem[]; pro
   );
 }
 
-function NowBoard({ sessions }: { sessions: OfficeSession[] }) {
+/**
+ * The live panel's open sessions, on the whiteboard: one tab per shown project with its count (red
+ * while one waits on you), its sessions under it with what each is doing. A row opens it here.
+ */
+function NowBoard({ sessions, hidden }: { sessions: OfficeSession[]; hidden: string[] }) {
   const peek = usePeek((state) => state.open);
-  const active = sessions.filter((session) => session.status !== "idle");
-  if (active.length === 0) return <p className="text-[#606070]">Nobody is working. {sessions.length ? `${sessions.length} session(s) idle.` : ""}</p>;
+  const live = useGlobalLive((state) => state.projects);
+  const [tab, setTab] = useState<string | null>(null);
+  const projects = (live ?? []).filter((project) => project.open.length && !hidden.includes(project.id));
+  const current = projects.find((project) => project.id === tab) ?? projects[0];
+  const work = new Map(sessions.map((session) => [session.id, session]));
+  if (!current) return <p className="text-[#606070]">No session is open in any shown project.</p>;
   return (
-    <ul className="space-y-1">
-      {active.map((session) => (
-        <li key={session.id}>
-          <button type="button" className="w-full text-left hover:bg-[#e8ecf8]" onClick={() => peek(session.project.id, session.id)}>
-            <div className="flex items-center gap-1.5">
-              <span className="h-2 w-2 shrink-0" style={{ backgroundColor: sessionColour(session.id) }} />
-              <span className="min-w-0 flex-1 truncate font-bold">
-                <span className="font-normal text-[#606070]">{session.project.name} · </span>
-                {session.title}
-              </span>
-              {session.status === "waiting" && <span className="shrink-0 font-bold text-[#d03030]">!</span>}
-            </div>
-            {session.tool && <div className="truncate pl-3.5 text-[#505060]">{toolText(session.tool)}</div>}
-            {session.subagents.map((sub) => (
-              <div key={sub.id} className="truncate pl-3.5 text-[#505060]">
-                &gt; <span className="text-[#3050d0]">{sub.agentType}</span> {sub.description || toolText(sub.tool)}
-              </div>
-            ))}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div>
+      <div role="tablist" className="flex gap-1 overflow-x-auto border-b-2 border-[#202028]/20 pb-1">
+        {projects.map((project) => {
+          const waiting = project.open.some(isWaiting);
+          const selected = project.id === current.id;
+          return (
+            <button
+              key={project.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              className={cn("inline-flex shrink-0 items-center gap-1 border px-1 leading-tight", selected ? "border-[#3050d0] bg-[#3050d0] text-white" : "border-[#202028]/40 hover:bg-[#e8ecf8]")}
+              onClick={() => setTab(project.id)}
+            >
+              <span className="max-w-[9rem] truncate">{project.name}</span>
+              <span className={cn("min-w-[1rem] px-0.5 text-center font-bold tabular-nums", waiting ? "bg-[#d03030] text-white" : selected ? "bg-white text-[#3050d0]" : "bg-[#202028]/10")}>{project.open.length}</span>
+            </button>
+          );
+        })}
+      </div>
+      <ul className="mt-1 space-y-0.5">
+        {current.open.map((session) => {
+          const busy = work.get(session.id);
+          return (
+            <li key={session.id}>
+              <button
+                type="button"
+                className={cn("w-full text-left hover:bg-[#e8ecf8]", !session.live && "text-[#808088]")}
+                onClick={() => peek(current.id, session.id)}
+                title={session.live ? session.title : `${session.title} (stopped; opening it resumes it)`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Dot status={session.status} />
+                  <span className="min-w-0 flex-1 truncate font-bold">{session.title}</span>
+                  {session.openInteractions > 0 && <span className="shrink-0 bg-[#d03030] px-1 font-bold text-white">{session.openInteractions}</span>}
+                </div>
+                {busy?.tool && <div className="truncate pl-3.5 text-[#505060]">{toolText(busy.tool)}</div>}
+                {busy?.subagents.map((sub) => (
+                  <div key={sub.id} className="truncate pl-3.5 text-[#505060]">
+                    &gt; <span className="text-[#3050d0]">{sub.agentType}</span> {sub.description || toolText(sub.tool)}
+                  </div>
+                ))}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -813,20 +849,20 @@ function GoalsBoard({ goals, filter }: { goals: OfficeGoal[]; filter: OfficeFilt
   const projects = useLive(() => api.projects(), ["projects"]);
   const targets = (projects.data ?? []).filter((item) => item.exists && !filter.hidden.includes(item.id)).map((item) => ({ id: item.id, name: item.name }));
   const shown = goals.filter((goal) => !filter.hidden.includes(goal.project.id));
-  const [adding, setAdding] = useState(false);
+  const open = usePeek((state) => state.open);
   const [allDone, setAllDone] = useState(false);
+  const newGoal = async (project: OfficeProject) => {
+    const made = await attempt(() => api.openGoal(project.id, modalSize()));
+    if (made) open(project.id, made.sessionId);
+  };
   return (
     <section className="rounded border-4 border-double border-[#202028] bg-[#f4f0e4] p-2 text-xs text-[#202028] shadow-[3px_3px_0_#202028]" style={MONO}>
       <div className="mb-2 flex items-center gap-2">
         <Target size={14} className="text-[#d03030]" />
         <span className="font-bold text-[#3050d0]">GOALS</span>
-        <span className="text-[11px] text-[#606070]">Handed to a session in its project, which runs without asking and reports back when done.</span>
+        <span className="text-[11px] text-[#606070]">Tell Claude the goal in a new terminal of its project; it runs without asking and reports back when done.</span>
         <span className="flex-1" />
-        {!adding && (
-          <button type="button" className="inline-flex items-center border border-[#3050d0] px-1.5 font-bold text-[#3050d0] hover:bg-[#3050d0] hover:text-white disabled:opacity-40" disabled={!targets.length} onClick={() => setAdding(true)}>
-            <Plus size={10} strokeWidth={3} /> goal
-          </button>
-        )}
+        <BoardAction label="goal" title="New goal, told to Claude in a terminal" projects={targets} onPick={(project) => void newGoal(project)} />
       </div>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {GOAL_COLUMNS.map((column) => {
@@ -839,7 +875,6 @@ function GoalsBoard({ goals, filter }: { goals: OfficeGoal[]; filter: OfficeFilt
                 <span className="text-[10px] text-[#606070]">{items.length}</span>
               </div>
               <div className="space-y-1.5">
-                {column.status === "todo" && adding && <NewGoal projects={targets} onClose={() => setAdding(false)} />}
                 {list.map((goal) => (
                   <GoalCard key={goal.id} goal={goal} />
                 ))}
@@ -848,7 +883,7 @@ function GoalsBoard({ goals, filter }: { goals: OfficeGoal[]; filter: OfficeFilt
                     {allDone ? "Show fewer" : `Show all ${items.length}`}
                   </button>
                 )}
-                {!items.length && !(column.status === "todo" && adding) && <p className="px-0.5 text-[10px] text-[#a0a0a8]">Nothing here.</p>}
+                {!items.length && <p className="px-0.5 text-[10px] text-[#a0a0a8]">Nothing here.</p>}
               </div>
             </div>
           );
@@ -860,51 +895,6 @@ function GoalsBoard({ goals, filter }: { goals: OfficeGoal[]; filter: OfficeFilt
 
 const FIELD = "w-full border-2 border-[#202028] bg-white px-1.5 py-1 text-xs text-[#202028]";
 const SMALL_BUTTON = "inline-flex items-center gap-1 border-2 border-[#202028] bg-white px-1.5 py-0.5 text-[11px] hover:bg-[#e8ecf8] disabled:opacity-40";
-
-function NewGoal({ projects, onClose }: { projects: OfficeProject[]; onClose: () => void }) {
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
-  const [title, setTitle] = useState("");
-  const [criteria, setCriteria] = useState("");
-  const [busy, setBusy] = useState(false);
-  const save = async (start: boolean) => {
-    if (!title.trim() || !projectId || busy) return;
-    setBusy(true);
-    const made = await attempt(() => api.addGoal({ projectId, title: title.trim(), criteria: criteria.trim() }));
-    if (made && start) await attempt(() => api.startGoal(made.id, modalSize()), "Started.");
-    setBusy(false);
-    if (made) onClose();
-  };
-  return (
-    <form
-      className="space-y-1.5 border-2 border-dashed border-[#3050d0] bg-white p-1.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save(false);
-      }}
-    >
-      <select className={FIELD} value={projectId} onChange={(event) => setProjectId(event.target.value)} aria-label="Project">
-        {projects.map((project) => (
-          <option key={project.id} value={project.id}>
-            {project.name}
-          </option>
-        ))}
-      </select>
-      <input className={FIELD} autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="What should get done" aria-label="Goal" onKeyDown={(event) => event.key === "Escape" && onClose()} />
-      <textarea className={FIELD} rows={3} value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="Done when... (optional)" aria-label="Done when" />
-      <div className="flex flex-wrap gap-1">
-        <button type="button" className={cn(SMALL_BUTTON, "border-[#3050d0] text-[#3050d0]")} disabled={!title.trim() || busy} onClick={() => void save(true)} title="Add it and start a session on it now">
-          <Play size={10} /> Add and start
-        </button>
-        <button type="submit" className={SMALL_BUTTON} disabled={!title.trim() || busy}>
-          Add
-        </button>
-        <button type="button" className={SMALL_BUTTON} onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </form>
-  );
-}
 
 /** Where a goal's session is, in a few words. */
 function goalState(goal: OfficeGoal): { text: string; className: string } | null {

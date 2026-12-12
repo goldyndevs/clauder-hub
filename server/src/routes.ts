@@ -17,7 +17,7 @@ import { deleteSuggestion, installServer, installSuggestion, listSuggestions, sk
 import { currentProject, withProject } from "./context.js";
 import { projectRoot, runDir, toolVersion, transcriptsDir } from "./paths.js";
 import { addProject, allProjects, getProject, listProjects, removeProject, touchProject } from "./projects.js";
-import { addGoal, deleteGoal, editGoal, office, sendBackGoal, setDepartment, startGoal } from "./office.js";
+import { addGoal, deleteGoal, editGoal, office, openGoal, sendBackGoal, setDepartment, startGoal } from "./office.js";
 import { promptDefinitions, renderPrompt, setPrompt } from "./prompts.js";
 import { closeOpenSessions, getSessionRow, hubUrl, listSessions, moveSessionToProfile, openSessionIds, terminalByToken, normaliseSetup, restartSession, sessionSetup, sessionToolset, setSessionSetup, setSessionToolset, startSession, systemPromptFor } from "./sessions.js";
 import { resumeOnStart, setResumeOnStart } from "./resume.js";
@@ -25,7 +25,7 @@ import { hubSettings, saveHubSettings } from "./hubSettings.js";
 import { usageOf, usageOfAll } from "./usage.js";
 import { createProfile, hubDefaultProfile, listProfiles, profileAuth, profileTokenInfo, removeProfile, removeProfileToken, renameProfile, saveProfileToken, setHubDefaultProfile } from "./profiles.js";
 import { cancelTokenSetup, startTokenSetup, tokenSetupState } from "./setupToken.js";
-import { killTerminal, terminalForSession } from "./terminals.js";
+import { killTerminal, stopAllTerminals, terminalForSession } from "./terminals.js";
 import { isPurpose, purposeNote, purposeTitle } from "./purposes.js";
 import { deleteSession, deletionPlan, setSessionTitle } from "./sessionFiles.js";
 import { deletePreset, listPresets, normaliseToolset, savePreset, setDefaultItem, toolsetCatalog } from "./toolset.js";
@@ -201,6 +201,7 @@ hubApi.get("/global/office", wrap(() => office(acrossProjects)));
 hubApi.put("/global/office/department", wrap((req) => setDepartment(req.body?.agent, req.body?.department)));
 // Goals: work handed to a project's session from the Office board.
 hubApi.post("/global/office/goals", wrap((req) => addGoal(req.body ?? {})));
+hubApi.post("/global/office/goals/open", wrap((req) => openGoal(req.body ?? {})));
 hubApi.put("/global/office/goals/:id", wrap((req) => editGoal(req.params.id, req.body ?? {})));
 hubApi.delete("/global/office/goals/:id", wrap((req) => deleteGoal(req.params.id)));
 hubApi.post("/global/office/goals/:id/start", wrap((req) => startGoal(req.params.id, req.body ?? {})));
@@ -233,6 +234,9 @@ hubApi.get("/hub/usage/:id", wrap((req) => usageOf(req.params.id, req.query.fres
 /** The hub's own preferences: the global Settings page. */
 hubApi.get("/hub/settings", wrap(() => hubSettings()));
 hubApi.put("/hub/settings", wrap((req) => saveHubSettings(req.body ?? {})));
+
+/** Stop all: every project's session terminals end (stopping the hub leaves them running). */
+hubApi.post("/hub/stop-all", wrap(() => ({ stopped: stopAllTerminals() })));
 
 /** Whether the sessions running when the hub stops are resumed when it starts. */
 hubApi.get("/hub/resume-on-start", wrap(() => ({ on: resumeOnStart() })));

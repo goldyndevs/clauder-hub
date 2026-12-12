@@ -13,8 +13,9 @@ if (args.includes("-h") || args.includes("--help")) {
   clauder-hub [project path] [--port <n>]
 
   Opens the dashboard for the Claude Code sessions of your projects. One hub
-  runs per machine and keeps every project it was given: their sessions, cron
-  jobs and webhooks run as long as it does. A path adds that project and opens
+  runs per machine and keeps every project it was given: their cron jobs and
+  webhooks run as long as it does; their sessions keep running when it stops,
+  and are picked up when it starts again. A path adds that project and opens
   it ('clauder-hub .' for the current folder); when a hub is already running,
   the path is handed to it.
 

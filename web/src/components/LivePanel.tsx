@@ -55,7 +55,7 @@ export function LivePanelToggle() {
   );
 }
 
-function Dot({ status }: { status: LiveSession["status"] }) {
+export function Dot({ status }: { status: LiveSession["status"] }) {
   return (
     <span
       className={cn(

@@ -244,6 +244,18 @@ export function HubSettingsPage() {
   const settings = useHubSettingsData();
   const save = useHubSettings((state) => state.save);
   const panel = useLivePanel();
+  const confirm = useConfirm();
+  const stopAll = () =>
+    confirm({
+      title: "Stop every session?",
+      description: "Every project's session terminals stop now. Stopping the hub leaves them running; this ends them. The conversations are kept for a resume.",
+      confirmLabel: "Stop all",
+      tone: "destructive",
+      run: async () => {
+        const done = await attempt(() => api.stopAllSessions());
+        if (done) useStore.getState().notify(`${done.stopped} session(s) stopped.`);
+      },
+    });
   const change = async (patch: Partial<HubSettings>, message: string) => {
     if (await save(patch)) useStore.getState().notify(message);
   };
@@ -283,12 +295,21 @@ export function HubSettingsPage() {
           onChange={(on) => void change({ fullscreen: on }, on ? "New and resumed sessions run fullscreen." : "Sessions follow Claude Code's own setting again.")}
         />
         <SettingRow
-          label="Resume running sessions after a restart"
-          hint="Sessions still running when the hub stops (Ctrl+C, a closed window, a crash) are resumed when it starts again; queued runs go back on the queue."
+          label="Resume sessions that were lost"
+          hint="Stopping the hub leaves its sessions running, and its next start picks them up. Ones that ended with the terminal host (the machine restarted, the host was killed) are resumed when it starts again; queued runs go back on the queue."
           checked={settings?.resumeOnStart ?? true}
           disabled={!settings}
           onChange={(on) => void change({ resumeOnStart: on }, on ? "Sessions will be resumed after a restart." : "Sessions stay stopped after a restart.")}
         />
+        <div className="flex items-start gap-3 px-4 py-3">
+          <span className="min-w-0 flex-1">
+            <span className="block text-xs font-medium">Stop all sessions</span>
+            <span className="block text-[11px] text-muted-foreground">Sessions keep running when the hub stops (Ctrl+C, a closed window, an update). This ends every project's sessions now.</span>
+          </span>
+          <Button variant="destructive" onClick={() => void stopAll()}>
+            Stop all
+          </Button>
+        </div>
       </section>
     </Scroll>
   );

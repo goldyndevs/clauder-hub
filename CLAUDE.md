@@ -45,8 +45,11 @@ channels (Slack, Telegram, webhooks) that relay what sessions ask.
   open in a modal (`ForeignSessionView`) and forms take a `scope` (the project
   they act on, `api` calls with a `projectId`). A filter (this browser) hides
   projects and kinds of staff; the hub setting `office` hides the page and its
-  button beside New session. Goals (`office_goals`, global) are its kanban:
-  Start opens a session on one (category `auto`, so it reports done), whose
+  button beside New session. WORKING ON NOW is the live panel's open
+  sessions, a tab per project. Goals (`office_goals`, global) are its kanban:
+  + goal opens an empty terminal in the picked project (`openGoal`, titled as
+  its session), where the goal is told to Claude; an older todo goal's Start
+  types it in. Either session runs category `auto`, so it reports done, and its
   done report moves it to review with the summary; Approve ends it, Send back
   types the feedback into the same session (`typed.officeGoal*` prompts).
   Everything the Office starts or resumes (goals, sessions, runs, Run now,
@@ -95,11 +98,19 @@ channels (Slack, Telegram, webhooks) that relay what sessions ask.
   in `profile_tokens`, never sent to the page), given to its sessions as
   `CLAUDE_CODE_OAUTH_TOKEN` by `profileEnv`. The pages that read `~/.claude`
   (inventory, Variables) read the default account's.
-- **A restart picks up where it stopped.** Stopping the hub kills its
-  terminals with `stopping` set, so their sessions stay marked live; at the
-  next start (`resume.ts`, before `recoverRuns`) those, and any a crash left,
-  are resumed: a run back on the queue, any other session on `--resume`.
-  One switch on the Global page (`hub_settings` in the global database).
+- **Sessions outlive the hub.** The ptys belong to the terminal host
+  (`bin/pty-host.mjs`, plain JS so dev and the bundle share it), a detached
+  process per hub home reached over a local pipe (`server/src/ptyHost.ts`);
+  `Terminal.pty` is a handle on it. Stopping or restarting the hub only lets
+  go of the pipe; the host keeps the terminals and their recent output, and
+  the next start adopts them as each project boots (`terminals.ts`
+  `adoptTerminals`, before `recoverRuns`, which leaves adopted sessions alone).
+  One that ended meanwhile counts as ended; anything else still marked live
+  (the host died, the machine restarted) is resumed (`resume.ts`): a run back
+  on the queue, any other session on `--resume`; a switch on the Global page.
+  Stop all there ends every session (`stopAllTerminals`). The host quits a
+  minute after it has neither terminals nor a hub. Hooks keep the port they
+  started with, so a hub that comes back on another port misses them.
 - **One queue per project.** Every triggered run goes through `jobs.ts`
   `enqueue`; up to `maxRuns()` of a project's runs run side by side (settings
   key `maxRuns`, 1 unless changed with the gear on the Automation tabs);

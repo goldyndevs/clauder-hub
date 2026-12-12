@@ -1,16 +1,18 @@
-import * as pty from "@lydell/node-pty";
 import headless from "@xterm/headless";
 import { nanoid } from "nanoid";
 import type { WebSocket } from "ws";
 import { bindProject, currentProject } from "./context.js";
 import { broadcast } from "./events.js";
 import { projectRoot } from "./paths.js";
+import { adoptPty, spawnPty, type HostPty, type HostTerminal } from "./ptyHost.js";
 
 /**
  * A terminal is a real `claude` process in a pseudo-terminal. The dashboard
  * shows it with xterm.js and adds nothing to it: what you see and type is the
  * Claude Code TUI itself. It outlives the browser tab; closing the page only
- * detaches, the way tmux does, and reopening replays what was missed.
+ * detaches, the way tmux does, and reopening replays what was missed. It
+ * outlives the hub too: the pty belongs to the terminal host (ptyHost.ts), and
+ * a hub that starts again adopts what it still runs.
  */
 export interface Terminal {
   id: string;
@@ -20,7 +22,7 @@ export interface Terminal {
   token: string;
   /** The project it runs in; its hooks and its exit are handled there. */
   projectId: string;
-  pty: pty.IPty;
+  pty: HostPty;
   startedAt: string;
   clients: Set<WebSocket>;
   /** Recent output, replayed to a client that attaches later. */
@@ -36,8 +38,6 @@ export interface Terminal {
   restarting?: boolean;
   /** Closed by the hub because the task is done. */
   finished?: boolean;
-  /** Killed because the hub itself stops: its session is not ended, so the next start resumes it (resume.ts). */
-  stopping?: boolean;
   /** Claude is working a turn (its "esc to interrupt" line shows), read from the screen by watchdog.ts; unset until first read. */
   busy?: boolean;
   /** The hub's own (`claude setup-token`): no session, so never listed with them. */
@@ -85,32 +85,70 @@ export function childEnv(): Record<string, string> {
 export function spawnTerminal(input: { file: string; args: string[]; sessionId: string; token?: string; cols?: number; rows?: number; env?: Record<string, string>; utility?: boolean }): Terminal {
   const cols = input.cols ?? 120;
   const rows = input.rows ?? 32;
-  const child = pty.spawn(input.file, input.args, {
-    name: "xterm-256color",
-    cols,
-    rows,
+  const id = nanoid(10);
+  const token = input.token ?? nanoid(24);
+  const projectId = currentProject().id;
+  const child = spawnPty({
+    id,
+    file: input.file,
+    args: input.args,
     cwd: projectRoot(),
     env: { ...childEnv(), ...(input.env ?? {}) },
-  });
-  const terminal: Terminal = {
-    id: nanoid(10),
-    sessionId: input.sessionId,
-    token: input.token ?? nanoid(24),
-    projectId: currentProject().id,
-    pty: child,
-    startedAt: new Date().toISOString(),
-    clients: new Set(),
-    backlog: [],
-    backlogSize: 0,
-    lastOutputAt: Date.now(),
     cols,
     rows,
-    screen: new headless.Terminal({ cols, rows, scrollback: 200, allowProposedApi: true }),
-    utility: input.utility,
+    meta: { sessionId: input.sessionId, token, projectId, utility: input.utility },
+  });
+  return track({ id, sessionId: input.sessionId, token, projectId, pty: child, startedAt: new Date().toISOString(), cols, rows, utility: input.utility }, "");
+}
+
+/**
+ * The current project's terminals the host kept running while no hub was
+ * there, made this hub's again with the screen they had. Returns the
+ * sessions of the ones that ended meanwhile: those ended on their own.
+ */
+export function adoptTerminals(list: HostTerminal[]): { adopted: number; ended: string[] } {
+  const projectId = currentProject().id;
+  const ended: string[] = [];
+  let adopted = 0;
+  for (const item of list) {
+    if (item.meta.projectId !== projectId || !item.meta.sessionId || !item.meta.token || terminals.has(item.id)) continue;
+    // A hub task (setup-token) was its old hub's alone: nothing here waits on it any more.
+    if (item.meta.utility) {
+      if (item.exited === undefined) adoptPty(item.id).kill();
+      continue;
+    }
+    if (item.exited !== undefined) {
+      ended.push(item.meta.sessionId);
+      continue;
+    }
+    track(
+      { id: item.id, sessionId: item.meta.sessionId, token: item.meta.token, projectId, pty: adoptPty(item.id), startedAt: item.startedAt, cols: item.cols, rows: item.rows, utility: item.meta.utility },
+      item.backlog,
+    );
+    adopted += 1;
+  }
+  return { adopted, ended };
+}
+
+/** What no project took (a project removed meanwhile, a hub task): stopped, since nothing would show it. */
+export function stopUnadopted(list: HostTerminal[]): void {
+  for (const item of list) if (item.exited === undefined && !terminals.has(item.id)) adoptPty(item.id).kill();
+}
+
+function track(base: Pick<Terminal, "id" | "sessionId" | "token" | "projectId" | "pty" | "startedAt" | "cols" | "rows" | "utility">, backlog: string): Terminal {
+  const child = base.pty;
+  const terminal: Terminal = {
+    ...base,
+    clients: new Set(),
+    backlog: backlog ? [backlog] : [],
+    backlogSize: backlog.length,
+    lastOutputAt: Date.now(),
+    screen: new headless.Terminal({ cols: base.cols, rows: base.rows, scrollback: 200, allowProposedApi: true }),
   };
+  if (backlog) terminal.screen.write(backlog);
   terminals.set(terminal.id, terminal);
 
-  // The pty calls back from native code: each handler is put back in this terminal's project.
+  // Output arrives from the host's pipe: each handler is put back in this terminal's project.
   child.onData(bindProject((data: string) => {
     terminal.backlog.push(data);
     terminal.screen.write(data);
@@ -252,12 +290,14 @@ export function waitForExit(terminal: Terminal, timeoutMs = 10_000): Promise<voi
   });
 }
 
-/** The hub stopping: every terminal goes, their sessions left marked live for the next start. */
-export function killAll(): void {
-  for (const terminal of terminals.values()) {
-    terminal.stopping = true;
-    killTerminal(terminal);
-  }
+/**
+ * Stop all, asked for by the person: every session's terminal ends, as if each
+ * were closed. Stopping the hub does not do this; its terminals run on.
+ */
+export function stopAllTerminals(): number {
+  const all = [...terminals.values()].filter((terminal) => !terminal.utility);
+  for (const terminal of all) killTerminal(terminal);
+  return all.length;
 }
 
 /** A project removed from the hub takes its sessions with it; returns them, to wait for their exits. */

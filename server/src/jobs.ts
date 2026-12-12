@@ -7,7 +7,7 @@ import { db, now, parseJson } from "./db.js";
 import { broadcast } from "./events.js";
 import { promptText, render } from "./prompts.js";
 import { getSessionRow, setSessionStatus, startSession } from "./sessions.js";
-import { killTerminal, onTerminalExit, terminalForSession } from "./terminals.js";
+import { killTerminal, listTerminals, onTerminalExit, terminalForSession } from "./terminals.js";
 import { getPreset } from "./toolset.js";
 
 /**
@@ -466,8 +466,8 @@ function startNext(): boolean {
 /** A session's terminal closing settles its run and lets the next one start. */
 export function watchRunExits(): void {
   onTerminalExit((terminal) => {
-    // Restarted at once, or the hub stopping (resumed at its next start): neither ends the session or its run.
-    if (terminal.restarting || terminal.stopping) return;
+    // Restarted at once: that ends neither the session nor its run.
+    if (terminal.restarting) return;
     const row = getSessionRow(terminal.sessionId);
     if (row && row.status !== "done") setSessionStatus(terminal.sessionId, "exited");
     if (row?.run_id) finishRun(row.run_id, row.status === "done" ? "done" : "exited");
@@ -475,10 +475,16 @@ export function watchRunExits(): void {
   });
 }
 
-/** A run cannot outlive the hub's process: its terminal died with it. */
+/**
+ * At start-up: what was live in the hub's last life and has no terminal now
+ * ended with it (the terminal host went too, or the session ended on its
+ * own). Sessions whose terminal the host kept, adopted before this, run on.
+ */
 export function recoverRuns(): number {
-  const stranded = db.prepare("UPDATE runs SET status = 'exited', finished_at = ? WHERE status = 'running'").run(now()).changes;
-  db.prepare("UPDATE sessions SET status = 'exited' WHERE status IN ('running', 'waiting')").run();
-  db.prepare("UPDATE interactions SET status = 'closed', answered_by = 'hub restart' WHERE status = 'open'").run();
+  const live = listTerminals().map((terminal) => terminal.sessionId);
+  const notLive = (column: string) => (live.length ? ` AND (${column} IS NULL OR ${column} NOT IN (${live.map(() => "?").join(", ")}))` : "");
+  const stranded = db.prepare(`UPDATE runs SET status = 'exited', finished_at = ? WHERE status = 'running'${notLive("session_id")}`).run(now(), ...live).changes;
+  db.prepare(`UPDATE sessions SET status = 'exited' WHERE status IN ('running', 'waiting')${notLive("id")}`).run(...live);
+  db.prepare(`UPDATE interactions SET status = 'closed', answered_by = 'hub restart' WHERE status = 'open'${notLive("session_id")}`).run(...live);
   return stranded;
 }

@@ -104,6 +104,7 @@ export const api = {
   hubSettings: () => hubRequest<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean; office: boolean }>("/hub/settings"),
   saveHubSettings: (patch: Partial<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean; office: boolean }>) =>
     hubRequest<{ resumeOnStart: boolean; confirmStop: boolean; fullscreen: boolean; office: boolean }>("/hub/settings", { method: "PUT", body: JSON.stringify(patch) }),
+  stopAllSessions: () => hubRequest<{ stopped: number }>("/hub/stop-all", { method: "POST" }),
   resumeOnStart: () => hubRequest<{ on: boolean }>("/hub/resume-on-start"),
   setResumeOnStart: (on: boolean) => hubRequest<{ on: boolean }>("/hub/resume-on-start", { method: "PUT", body: JSON.stringify({ on }) }),
   projects: () => hubRequest<ProjectInfo[]>("/projects"),
@@ -117,6 +118,8 @@ export const api = {
   globalInbox: () => hubRequest<GlobalInboxItem[]>("/global/inbox"),
   globalLive: () => hubRequest<LiveProject[]>("/global/live"),
   globalOffice: () => hubRequest<Office>("/global/office"),
+  openGoal: (projectId: string, size: TerminalSize) =>
+    hubRequest<{ id: string; sessionId: string }>("/global/office/goals/open", { method: "POST", body: JSON.stringify({ projectId, ...size }) }),
   addGoal: (goal: { projectId: string; title: string; criteria: string }) => hubRequest<{ id: string }>("/global/office/goals", { method: "POST", body: JSON.stringify(goal) }),
   editGoal: (id: string, patch: Partial<{ title: string; criteria: string; status: OfficeGoal["status"] }>) =>
     hubRequest(`/global/office/goals/${id}`, { method: "PUT", body: JSON.stringify(patch) }),

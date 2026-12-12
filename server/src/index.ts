@@ -19,7 +19,8 @@ import { ensureLayout, hubHome } from "./paths.js";
 import { addProject, bootGlobal, bootProjects, getProject, listProjects, stopProjects } from "./projects.js";
 import { api, hubApi } from "./routes.js";
 import { cleanRunFiles, setHubPort } from "./sessions.js";
-import { attachClient, getTerminal, killAll, onTerminalExit } from "./terminals.js";
+import { connectHost, disconnectHost, forgetHostTerminalsAtStart, hostTerminalsAtStart } from "./ptyHost.js";
+import { attachClient, getTerminal, onTerminalExit, stopUnadopted } from "./terminals.js";
 
 const port = Number(process.env.PORT ?? 4329);
 /** A folder given on the command line: added to the hub, and opened. */
@@ -222,14 +223,22 @@ server.on("upgrade", (req, socket, head) => {
 
 onTerminalExit((terminal) => cleanRunFiles(terminal.token));
 // Whatever it was asking went with the process: nobody is waited on any more.
-onTerminalExit((terminal) => !terminal.stopping && closeOpen(terminal.sessionId, "exit"));
+onTerminalExit((terminal) => closeOpen(terminal.sessionId, "exit"));
 watchRunExits();
 
 console.log(`\n  ✳️  Clauder Hub`);
 console.log(`  home    : ${hubHome}`);
+// The terminals the host kept running while no hub was there, adopted by their projects as they boot.
+try {
+  await connectHost();
+} catch (error) {
+  console.error(`  terminals: ${(error as Error).message}`);
+}
 // The global context first: the projects' channels check their bots against its own.
 bootGlobal();
 bootProjects();
+stopUnadopted(hostTerminalsAtStart());
+forgetHostTerminalsAtStart();
 let opened = "";
 if (requested) {
   try {
@@ -251,7 +260,7 @@ void checkClaudeCode().then((status) => {
 console.log(`  ${underDev ? "api    " : "url    "} : http://localhost:${actualPort}${actualPort !== port ? `  (${port} was in use)` : ""}`);
 if (underDev) console.log(`  open    : http://localhost:${webPort}${opened}`);
 else if (opened) console.log(`  open    : http://localhost:${actualPort}${opened}`);
-console.log(`\n  Every project's sessions, cron jobs and webhooks run as long as this process. Ctrl+C stops the hub and them; they resume at its next start (a switch on the Global page).\n`);
+console.log(`\n  Every project's cron jobs and webhooks run as long as this process. Ctrl+C stops the hub; its sessions keep running and are picked up at its next start (Stop all on the Global page ends them).\n`);
 
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -259,8 +268,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (stopping) return;
     stopping = true;
     console.log("\n  Stopping the hub...");
-    // Sessions first, then each project's schedules, channels and database.
-    killAll();
+    // Sessions run on in the terminal host; each project's schedules, channels and database stop.
+    disconnectHost();
     stopProjects();
     releaseLock();
     // Live-feed streams would hold the server open until the timeout below.

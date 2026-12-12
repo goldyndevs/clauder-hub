@@ -89,6 +89,8 @@ export async function handleHook(token: string, payload: any): Promise<void> {
   if (!agent && typeof payload.session_id === "string" && payload.session_id && payload.session_id !== terminal.sessionId) {
     renameSession(terminal.sessionId, payload.session_id);
     terminal.sessionId = payload.session_id;
+    // So a hub that adopts it later knows it by its new id.
+    terminal.pty.setMeta({ sessionId: payload.session_id });
   }
   const sessionId = terminal.sessionId;
 

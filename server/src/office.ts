@@ -303,6 +303,23 @@ export function startGoal(id: string, size: { cols?: unknown; rows?: unknown }):
   return { sessionId: terminal.sessionId };
 }
 
+/**
+ * A goal told to Claude in a new terminal rather than written in a form: the session starts empty
+ * (done protocol on, bypassPermissions) and the goal is in doing at once, titled as its session is.
+ */
+export function openGoal(input: { projectId?: unknown; cols?: unknown; rows?: unknown }): { id: string; sessionId: string } {
+  const projectId = String(input.projectId ?? "");
+  const terminal = inProject(projectId, () =>
+    startSession({ category: "auto", permissionMode: OFFICE_PERMISSION_MODE, handedOver: true, origin: "manual", ...sizeOf(input) }),
+  );
+  const id = nanoid(10);
+  globalDb
+    .prepare("INSERT INTO office_goals (id, project_id, title, criteria, status, session_id, created_at, updated_at) VALUES (?, ?, '', '', 'doing', ?, ?, ?)")
+    .run(id, projectId, terminal.sessionId, now(), now());
+  broadcast("office", {});
+  return { id, sessionId: terminal.sessionId };
+}
+
 /** Sends a goal back from review: the feedback typed into its own session, resumed. */
 export function sendBackGoal(id: string, feedback: unknown, size: { cols?: unknown; rows?: unknown }): { sessionId: string } {
   const goal = goalRow(id);
@@ -322,13 +339,17 @@ function goals(projects: Map<string, ProjectRef>): Goal[] {
   const rows = globalDb.prepare("SELECT * FROM office_goals ORDER BY created_at").all() as GoalRow[];
   return rows.map((row) => {
     let session: Goal["session"] = null;
+    // A goal opened as a terminal has no title of its own: it is what its session is called.
+    let title = row.title;
     const project = getProject(row.project_id);
     if (row.session_id && project) {
       try {
         withProject(project, () => {
           const found = getSessionRow(row.session_id!);
           if (!found) return;
-          session = { status: found.status, live: listSessions().find((item) => item.id === row.session_id)?.live ?? false };
+          const view = listSessions().find((item) => item.id === row.session_id);
+          session = { status: found.status, live: view?.live ?? false };
+          if (!title && view) title = view.title;
           if (row.status !== "doing" || found.status !== "done") return;
           let summary = "";
           try {
@@ -347,7 +368,7 @@ function goals(projects: Map<string, ProjectRef>): Goal[] {
     return {
       id: row.id,
       project: projects.get(row.project_id) ?? { id: row.project_id, name: row.project_id },
-      title: row.title,
+      title,
       criteria: row.criteria,
       status: row.status,
       sessionId: row.session_id,

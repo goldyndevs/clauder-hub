@@ -112,7 +112,7 @@ Clauder Hub runs the real `claude` you already use, in real terminals, and adds 
 - **The Office.** Every project's agents as pixel staff in a little office, by department (built-in agents are robots): each live session is Claude at a lead desk, subagents walk over and work at their desks, and whiteboards show today's automation and what is being done now. A goals board hands work to a project's session, moves it to review when the session reports done, and takes your approval or feedback. Sessions and forms open right there, and everything the Office starts runs with bypassPermissions. A filter hides projects or kinds of staff; Settings can hide the Office.
 - **Many sessions at once.** A live panel of every project's sessions, terminals kept alive while you switch, and keys for the moves you repeat: Ctrl+K to jump anywhere, Alt+1..9 for the open sessions, Alt+W for the next one waiting on you, Ctrl+F to search a terminal, Ctrl+Enter to send now. Drop a file on a terminal to paste its path; select text to copy it.
 - **Several Claude accounts.** Add accounts on the global page, each with its own sign-in, and pick one for the hub, per project or per session; the account chip under a session's title moves it to another account. An account can also sign in with a long-lived token from `claude setup-token` (the key icon on its row), which the hub keeps and gives its sessions. Skills, agents, plugins and settings stay shared.
-- **Survives a restart.** Sessions running when the hub stops (or crashes) are resumed when it starts again; queued runs go back on the queue.
+- **Survives a restart.** Sessions run in a small terminal host of their own, so stopping, updating or restarting the hub leaves them running mid-turn, and the next start picks them up as they are. Stop all on the Settings page ends them. Ones lost anyway (a reboot) are resumed when the hub starts again; queued runs go back on the queue.
 - **Forms, or Claude.** Jobs, runs, categories, presets and channels have forms; **Set up with Claude** hands the form to a Claude session instead, which carries on from what you filled in.
 - **Variables.** The env and headers Claude Code gets from `.mcp.json`, `~/.claude.json` and the settings files, masked, with token expiry (JWTs, GitHub) and rotation written straight into the file after a confirm.
 - **Where things stand.** The project's git branch and changes at the foot of the sidebar, recent projects under its name, and on the global page each Claude account with its plan, its session and weekly usage (read from Claude Code's own `/usage`, no tokens spent) and today's tokens.
@@ -175,7 +175,7 @@ No. Telegram uses long polling and Slack uses Socket Mode, both outgoing connect
 Sessions keep running in the hub. Reopen the page and attach again.
 
 **And when I stop the hub?**
-Its sessions stop with it, and come back by themselves the next time it starts (a switch on the global page turns that off). Their conversations are in Claude Code's transcripts either way.
+Its sessions keep running in the terminal host, and the next start shows them again where they are. Stop all on the Settings page ends them. After a reboot they come back by themselves (a switch on the global page turns that off). Their conversations are in Claude Code's transcripts either way.
 
 **Can it see sessions I started in a normal terminal?**
 Yes, with their stats. Resume one in the hub to answer it from the inbox or a channel.
