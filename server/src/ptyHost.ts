@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import nodeModule from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,9 +56,9 @@ const hostScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "..",
  */
 function hostCopy(): string {
   try {
-    const ptyDir = path.dirname(createRequire(hostScript).resolve("@lydell/node-pty"));
+    const ptyDir = path.dirname(nodeModule.createRequire(hostScript).resolve("@lydell/node-pty"));
     const platformName = `@lydell/node-pty-${process.platform}-${process.arch}`;
-    const platformDir = path.dirname(path.dirname(createRequire(path.join(ptyDir, "index.js")).resolve(platformName)));
+    const platformDir = path.dirname(path.dirname(nodeModule.createRequire(path.join(ptyDir, "index.js")).resolve(platformName)));
     const hash = crypto.createHash("sha1").update(fs.readFileSync(hostScript)).update(fs.readFileSync(path.join(ptyDir, "package.json"))).digest("hex").slice(0, 12);
     const base = path.join(runDir, "pty-host");
     const dir = path.join(base, hash);
