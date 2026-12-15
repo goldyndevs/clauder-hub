@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hubHome } from "./paths.js";
+import { hubHome, runDir } from "./paths.js";
 
 /**
  * The hub's side of the terminal host (`bin/pty-host.mjs`): the process that
@@ -44,6 +46,45 @@ export const hostPipe =
 
 /** bin/pty-host.mjs from server/src (dev) and from server/dist (the bundle) alike. */
 const hostScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "pty-host.mjs");
+
+/**
+ * Where the host runs from: its own copy under run/, with node-pty beside it.
+ * npm rewrites the installed package on every update (npx clauder-hub), and a
+ * host still running from there would find its pty files gone, so every new
+ * session would fail. Named by content, so an update gets a new copy and a
+ * running host keeps the one it started from.
+ */
+function hostCopy(): string {
+  try {
+    const ptyDir = path.dirname(createRequire(hostScript).resolve("@lydell/node-pty"));
+    const platformName = `@lydell/node-pty-${process.platform}-${process.arch}`;
+    const platformDir = path.dirname(path.dirname(createRequire(path.join(ptyDir, "index.js")).resolve(platformName)));
+    const hash = crypto.createHash("sha1").update(fs.readFileSync(hostScript)).update(fs.readFileSync(path.join(ptyDir, "package.json"))).digest("hex").slice(0, 12);
+    const base = path.join(runDir, "pty-host");
+    const dir = path.join(base, hash);
+    const script = path.join(dir, "pty-host.mjs");
+    if (fs.existsSync(path.join(dir, ".ready"))) return script;
+    fs.rmSync(dir, { recursive: true, force: true });
+    const modules = path.join(dir, "node_modules", "@lydell");
+    fs.cpSync(ptyDir, path.join(modules, "node-pty"), { recursive: true });
+    if (path.relative(ptyDir, platformDir).startsWith("..")) fs.cpSync(platformDir, path.join(modules, path.basename(platformDir)), { recursive: true });
+    fs.copyFileSync(hostScript, script);
+    fs.writeFileSync(path.join(dir, ".ready"), "");
+    // Older copies: called only when no host answered, so none runs from them.
+    for (const old of fs.readdirSync(base)) {
+      if (old === hash) continue;
+      try {
+        fs.rmSync(path.join(base, old), { recursive: true, force: true });
+      } catch {
+        // Kept for the next start.
+      }
+    }
+    return script;
+  } catch (error) {
+    console.error(`  terminals: running the host from the package: ${(error as Error).message}`);
+    return hostScript;
+  }
+}
 
 class RemotePty implements HostPty {
   private data: Array<(data: string) => void> = [];
@@ -136,7 +177,7 @@ export function connectHost(): Promise<HostTerminal[]> {
   connecting = (async () => {
     let found = await tryConnect();
     if (!found) {
-      spawn(process.execPath, [hostScript, "--launch", hostPipe], { stdio: "ignore", windowsHide: true }).on("error", () => {});
+      spawn(process.execPath, [hostCopy(), "--launch", hostPipe], { stdio: "ignore", windowsHide: true }).on("error", () => {});
       for (let attempt = 0; attempt < 50 && !found; attempt += 1) {
         await sleep(100);
         found = await tryConnect();

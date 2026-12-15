@@ -101,7 +101,9 @@ channels (Slack, Telegram, webhooks) that relay what sessions ask.
 - **Sessions outlive the hub.** The ptys belong to the terminal host
   (`bin/pty-host.mjs`, plain JS so dev and the bundle share it), a detached
   process per hub home reached over a local pipe (`server/src/ptyHost.ts`);
-  `Terminal.pty` is a handle on it. Stopping or restarting the hub only lets
+  `Terminal.pty` is a handle on it. It runs from its own copy (with node-pty)
+  under `run/pty-host/<hash>`, never from the installed package, which npm
+  rewrites on an update while the host still uses its files. Stopping or restarting the hub only lets
   go of the pipe; the host keeps the terminals and their recent output, and
   the next start adopts them as each project boots (`terminals.ts`
   `adoptTerminals`, before `recoverRuns`, which leaves adopted sessions alone).
