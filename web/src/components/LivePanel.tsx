@@ -1,9 +1,10 @@
-import { ArrowRight, Copy, History, ListX, PanelRight, PanelRightClose, Pencil, Plus, X, XCircle } from "lucide-react";
+import { ArrowRight, Copy, History, ListX, PanelRight, PanelRightClose, Pencil, Plus, Square, X, XCircle } from "lucide-react";
 import { useState } from "react";
 import { create } from "zustand";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { ago } from "../lib/format";
+import { useStopConfirm } from "../lib/hubSettings";
 import { attempt, prefetchProject, useStore } from "../lib/store";
 import type { LiveProject, LiveSession } from "../lib/types";
 import { useConfirm } from "./Confirm";
@@ -80,6 +81,31 @@ export function Dot({ status }: { status: LiveSession["status"] }) {
  * stopped), and each project can start a new session or resume a recent one.
  * The list is the hub's (sessions.ts), so it outlives a restart.
  */
+/**
+ * Stops sessions' terminals and keeps them on the panel, to free the machine:
+ * opening one later resumes it. Asks first, as any stop does.
+ */
+function useStopKeepOpen() {
+  const confirmStop = useStopConfirm();
+  return (targets: Array<{ projectId: string; session: LiveSession }>) => {
+    const running = targets.filter((target) => target.session.live);
+    if (!running.length) return;
+    const one = running.length === 1;
+    return confirmStop({
+      title: one ? `Stop "${running[0].session.title}"?` : `Stop ${running.length} running sessions?`,
+      description: `${one ? "It stays" : "They stay"} open here; opening ${one ? "it" : "one"} resumes the conversation.`,
+      body: one ? undefined : <div className="space-y-0.5 text-[11px] text-muted-foreground">{running.map((target) => <div key={target.session.id} className="truncate">{target.session.title}</div>)}</div>,
+      confirmLabel: "Stop",
+      tone: "destructive",
+      run: async () => {
+        const here = useStore.getState().projectId;
+        await Promise.all(running.map((target) => api.killSession(target.session.id, target.projectId === here ? undefined : target.projectId)));
+        focusNeighbourTerminal(running.filter((target) => target.projectId === here).map((target) => target.session.id));
+      },
+    });
+  };
+}
+
 export function LivePanel({ width }: { width: number }) {
   const toggle = useLivePanel((state) => state.toggle);
   const data = useGlobalLive((state) => state.projects);
@@ -89,6 +115,8 @@ export function LivePanel({ width }: { width: number }) {
   // Stopped ones have nothing to stop, so they go without asking.
   const closeStopped = () =>
     attempt(() => Promise.all(stopped.map((project) => api.closeOpenSessions(project.id, project.open.filter((session) => !session.live).map((session) => session.id)))));
+  const stopKeepOpen = useStopKeepOpen();
+  const running = projects.flatMap((project) => project.open.filter((session) => session.live).map((session) => ({ projectId: project.id, session })));
 
   return (
     <aside aria-label="Live sessions" style={{ width }} className="flex shrink-0 flex-col border-l bg-background">
@@ -96,6 +124,9 @@ export function LivePanel({ width }: { width: number }) {
         <span className="text-xs font-semibold">Open sessions</span>
         <span className="grid h-4 min-w-[1rem] place-items-center rounded-full bg-muted px-1 text-[10px] font-semibold leading-none tabular-nums text-muted-foreground">{count}</span>
         <div className="flex-1" />
+        <Button variant="ghost" size="icon" onClick={() => void stopKeepOpen(running)} disabled={!running.length} title="Stop every running session, in every project; they stay open here" aria-label="Stop running sessions">
+          <Square size={12} />
+        </Button>
         <Button variant="ghost" size="icon" onClick={() => void closeStopped()} disabled={!stopped.length} title="Close every stopped session, in every project" aria-label="Close stopped sessions">
           <ListX size={13} />
         </Button>
@@ -124,6 +155,8 @@ function ProjectGroup({ project }: { project: LiveProject }) {
   const [projectMenu, setProjectMenu] = useState<{ x: number; y: number } | null>(null);
   const actions = useSessionActions();
   const confirm = useConfirm();
+  const stopKeepOpen = useStopKeepOpen();
+  const stop = (targets: LiveSession[]) => stopKeepOpen(targets.map((session) => ({ projectId: project.id, session })));
   const here = projectId === project.id;
 
   /**
@@ -255,6 +288,19 @@ function ProjectGroup({ project }: { project: LiveProject }) {
                 {session.openInteractions}
               </span>
             )}
+            {session.live && (
+              <button
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void stop([session]);
+                }}
+                title="Stop: frees its process, keeps it open here"
+                aria-label={`Stop ${session.title}`}
+                className="invisible grid h-4 w-4 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground group-hover/row:visible group-focus-within/row:visible"
+              >
+                <Square size={10} />
+              </button>
+            )}
             <button
               onClick={(event) => {
                 event.stopPropagation();
@@ -279,6 +325,8 @@ function ProjectGroup({ project }: { project: LiveProject }) {
             ["Open in its project", ArrowRight, () => useStore.getState().switchToSession(project.id, menu.session.id), false, useStore.getState().projectId === project.id],
             ["Rename", Pencil, () => void actions.rename(menu.session, project.id)],
             ["Copy session UUID", Copy, () => void actions.copyId(menu.session)],
+            ["Stop", Square, () => void stop([menu.session]), true, !menu.session.live],
+            ["Stop All", Square, () => void stop(project.open), false, !project.open.some((session) => session.live)],
             ["Close", X, () => void close([menu.session], "it"), true],
             ["Close Stopped", ListX, () => void close(project.open.filter((session) => !session.live), "the stopped ones"), false, !project.open.some((session) => !session.live)],
             ["Close Others", XCircle, () => void close(project.open.filter((session) => session.id !== menu.session.id), "the others"), false, project.open.length < 2],

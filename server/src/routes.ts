@@ -25,6 +25,7 @@ import { hubSettings, saveHubSettings } from "./hubSettings.js";
 import { usageOf, usageOfAll } from "./usage.js";
 import { createProfile, hubDefaultProfile, listProfiles, profileAuth, profileTokenInfo, removeProfile, removeProfileToken, renameProfile, saveProfileToken, setHubDefaultProfile } from "./profiles.js";
 import { cancelTokenSetup, startTokenSetup, tokenSetupState } from "./setupToken.js";
+import { systemUsage } from "./system.js";
 import { killTerminal, stopAllTerminals, terminalForSession } from "./terminals.js";
 import { isPurpose, purposeNote, purposeTitle } from "./purposes.js";
 import { deleteSession, deletionPlan, setSessionTitle } from "./sessionFiles.js";
@@ -66,6 +67,8 @@ api.get(
 
 // The hub ----------------------------------------------------------------
 
+/** CPU, memory and disk, for the global sidebar. */
+hubApi.get("/hub/system", wrap(() => systemUsage()));
 hubApi.get("/hub", wrap(() => ({ ok: true, version: toolVersion, claude: findClaudeCode(), claudeStatus: claudeStatus() })));
 
 /** Claude Code looked at again: after installing it or signing in, without restarting the hub. */

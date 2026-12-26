@@ -1,4 +1,5 @@
 import type {
+  SystemLoad,
   Category,
   Channel,
   ChannelKindInfo,
@@ -82,6 +83,7 @@ export interface TerminalSize {
 export const api = {
   health: () => request<Health>("/health"),
 
+  system: () => hubRequest<SystemLoad>("/hub/system"),
   hub: () => hubRequest<{ version: string; claudeStatus: ClaudeStatus | null }>("/hub"),
   /** Claude Code looked at again, after installing it or signing in. */
   checkClaude: () => hubRequest<ClaudeStatus>("/claude/check", { method: "POST" }),

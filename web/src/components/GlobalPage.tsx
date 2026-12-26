@@ -1,10 +1,10 @@
-import { ArrowRight, BarChart3, Building2, Bell, BellOff, CalendarClock, Check, KeyRound, Settings, LogIn, Pencil, RefreshCw, ChevronsLeft, ChevronsRight, FolderGit2, FolderOpen, Inbox, LayoutGrid, Link, ListOrdered, Menu, Plus, Radio, Trash2, VolumeX, Wrench, X } from "lucide-react";
+import { ArrowRight, BarChart3, Building2, Bell, BellOff, CalendarClock, Check, ChevronDown, ChevronRight, KeyRound, Settings, LogIn, Pencil, RefreshCw, ChevronsLeft, ChevronsRight, FolderGit2, FolderOpen, Inbox, LayoutGrid, Link, ListOrdered, Menu, Plus, Radio, Trash2, VolumeX, Wrench, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
-import { compact, when } from "../lib/format";
+import { bytes, compact, when } from "../lib/format";
 import { attempt, useLive, useStore, type Page } from "../lib/store";
-import type { AuthInfo, GlobalProject, Profile } from "../lib/types";
+import type { AuthInfo, GlobalProject, Profile, SystemLoad } from "../lib/types";
 import { useProfileList, useProfiles } from "../lib/profiles";
 import { mainLimits, shortLabel, useUsage, useUsageHidden, type UsageReading } from "../lib/usage";
 import { useHubSettings, useHubSettingsData, type HubSettings } from "../lib/hubSettings";
@@ -590,18 +590,117 @@ function Accounts() {
   );
 }
 
+/** A section of the sidebar's foot folded to one line, remembered in this browser. */
+function useMinimized(key: string): [boolean, () => void] {
+  const [minimized, setMinimized] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () => {
+    const next = !minimized;
+    setMinimized(next);
+    try {
+      localStorage.setItem(key, next ? "1" : "0");
+    } catch {
+      // Not kept; still folds for now.
+    }
+  };
+  return [minimized, toggle];
+}
+
+function FoldButton({ minimized, onToggle, what }: { minimized: boolean; onToggle: () => void; what: string }) {
+  return (
+    <button onClick={onToggle} title={minimized ? `Show ${what}` : `Minimize ${what}`} aria-label={minimized ? `Show ${what}` : `Minimize ${what}`} aria-expanded={!minimized} className="rounded p-0.5 hover:bg-muted hover:text-foreground">
+      {minimized ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+    </button>
+  );
+}
+
+const level = (percent: number) => (percent >= 90 ? "critical" : percent >= 75 ? "warning" : "ok");
+
+/**
+ * The machine's load, under the accounts: CPU, memory and the hub's disk, read
+ * every few seconds while the page is in view, so it shows when to stop a few
+ * sessions. Minimized, one line.
+ */
+function SystemUsage() {
+  const [data, setData] = useState<SystemLoad | null>(null);
+  const [minimized, toggle] = useMinimized("clauder-hub:system-minimized");
+  useEffect(() => {
+    let cancelled = false;
+    const read = () => {
+      if (document.visibilityState !== "visible") return;
+      api.system().then(
+        (value) => !cancelled && setData(value),
+        () => {},
+      );
+    };
+    read();
+    const timer = window.setInterval(read, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  const rows = data
+    ? [
+        { label: "CPU", percent: data.cpu, detail: `${data.cpu}%` },
+        { label: "RAM", percent: Math.round((100 * data.memory.used) / data.memory.total), detail: `${bytes(data.memory.used)} / ${bytes(data.memory.total)}` },
+        ...(data.disk ? [{ label: "Disk", percent: Math.round((100 * data.disk.used) / data.disk.total), detail: `${data.disk.path} ${bytes(data.disk.used)} / ${bytes(data.disk.total)}` }] : []),
+      ]
+    : [];
+  const tone = (percent: number) => ({ critical: "text-severity-critical", warning: "text-severity-warning", ok: "" })[level(percent)];
+  return (
+    <div className="space-y-0.5 pt-1">
+      <div className="flex items-center gap-1.5">
+        <span className="font-medium text-foreground">System</span>
+        {minimized && (
+          <span className="min-w-0 flex-1 truncate tabular-nums">
+            {rows.map((row, index) => (
+              <span key={row.label} title={row.detail}>
+                {index > 0 && " · "}
+                {row.label} <span className={tone(row.percent)}>{row.percent}%</span>
+              </span>
+            ))}
+          </span>
+        )}
+        <span className={cn(!minimized && "ml-auto")}>
+          <FoldButton minimized={minimized} onToggle={toggle} what="the system load" />
+        </span>
+      </div>
+      {!minimized &&
+        (data ? (
+          rows.map((row) => (
+            <div key={row.label} className="flex items-center gap-1.5 text-[10px]" title={row.detail}>
+              <span className="w-8 shrink-0">{row.label}</span>
+              <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                <span className={cn("block h-full rounded-full", { critical: "bg-severity-critical", warning: "bg-severity-warning", ok: "bg-primary" }[level(row.percent)])} style={{ width: `${Math.min(100, Math.max(0, row.percent))}%` }} />
+              </span>
+              <span className={cn("w-8 shrink-0 text-right tabular-nums", tone(row.percent))}>{row.percent}%</span>
+            </div>
+          ))
+        ) : (
+          <div className="text-[10px]">Reading...</div>
+        ))}
+    </div>
+  );
+}
+
 /**
  * Claude Code as this machine runs it, at the foot of the global sidebar: who
- * is signed in and on what plan, until when, which version, and how much the
- * hub's sessions used today. Read from `claude auth status` and the transcripts.
+ * is signed in and on what plan, until when, and which version, read from
+ * `claude auth status`; then the machine's load. Each part minimizes.
  */
 /** Whether this page load has asked Claude Code again yet; not again when the sidebar remounts. */
 let checkedThisLoad = false;
 
 function ClaudeInfo() {
   const hub = useLive(() => api.hub(), []);
-  const overview = useLive(() => api.globalOverview(), ["sessions", "projects"]);
   const [checking, setChecking] = useState(false);
+  const [minimized, toggleMinimized] = useMinimized("clauder-hub:accounts-minimized");
   const status = hub.data?.claudeStatus ?? null;
   const loadProfiles = useProfiles((state) => state.load);
   const loadUsage = useUsage((state) => state.load);
@@ -635,8 +734,6 @@ function ClaudeInfo() {
     void recheck();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const tokens = (overview.data ?? []).reduce((total, project) => total + project.tokensToday, 0);
-  const active = (overview.data ?? []).reduce((total, project) => total + project.activeToday, 0);
   const signedIn = status?.loggedIn !== false && !status?.problem;
 
   return (
@@ -645,9 +742,11 @@ function ClaudeInfo() {
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", !status ? "bg-muted-foreground/40" : signedIn ? "bg-success" : "bg-severity-critical")} />
         <span className="font-medium text-foreground">Claude Code</span>
         {status?.version && <span className="font-mono">v{status.version}</span>}
+        {minimized && accounts && <span className="truncate">· {accounts.profiles.length} account{accounts.profiles.length === 1 ? "" : "s"}</span>}
         <button onClick={() => void recheck()} disabled={checking} title="Ask Claude Code again" aria-label="Check Claude Code again" className="ml-auto rounded p-0.5 hover:bg-muted hover:text-foreground disabled:opacity-50">
           <RefreshCw size={11} className={cn(checking && "animate-spin")} />
         </button>
+        <FoldButton minimized={minimized} onToggle={toggleMinimized} what="the accounts" />
       </div>
       {!status ? (
         <div>Checking...</div>
@@ -657,13 +756,9 @@ function ClaudeInfo() {
           {status.fix && <code className="mt-0.5 block font-mono text-foreground">{status.fix}</code>}
         </div>
       ) : (
-        <Accounts />
+        !minimized && <Accounts />
       )}
-      {overview.data && (
-        <div title="Sent and written by the hub's sessions active today, cache reads left out">
-          Today: {compact(tokens)} tokens · {active} session{active === 1 ? "" : "s"}
-        </div>
-      )}
+      <SystemUsage />
     </div>
   );
 }

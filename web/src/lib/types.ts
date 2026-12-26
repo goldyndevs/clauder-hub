@@ -298,6 +298,13 @@ export interface Health {
 }
 
 /** Whether Claude Code can run here: installed, starts, signed in. Null fields are unknown. */
+/** The machine's load, for the global sidebar (server/src/system.ts). Bytes. */
+export interface SystemLoad {
+  cpu: number;
+  memory: { used: number; total: number };
+  disk: { path: string; used: number; total: number } | null;
+}
+
 export interface ClaudeStatus {
   path: string | null;
   version: string | null;
