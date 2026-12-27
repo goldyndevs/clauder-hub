@@ -81,6 +81,7 @@ function tempDirOf(id: string): string {
 }
 
 const diskCache = new Map<string, { bytes: number; at: number }>();
+let diskSweptAt = Date.now();
 
 /**
  * What deleting the session would free, its temp folder included, for the
@@ -100,6 +101,11 @@ export function sessionDiskBytes(id: string): number | null {
     // A file went away mid-walk: counted again next time.
   }
   if (bytes !== null) diskCache.set(key, { bytes, at: Date.now() });
+  // Counts nobody asked for in a while (deleted sessions, removed projects) go, once a minute.
+  if (Date.now() - diskSweptAt > 60_000) {
+    diskSweptAt = Date.now();
+    for (const [stale, entry] of diskCache) if (Date.now() - entry.at > 10 * 60_000) diskCache.delete(stale);
+  }
   return bytes ?? hit?.bytes ?? null;
 }
 

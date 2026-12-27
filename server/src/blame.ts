@@ -36,8 +36,9 @@ function git(args: string[]): Promise<string> {
   });
 }
 
-/** The blame is cached per file, and thrown away when the file or HEAD moves. */
+/** The blame is cached per file, and thrown away when the file or HEAD moves; the least recently opened go past CACHE_MAX. */
 const cache = new Map<string, { key: string; result: BlameResult }>();
+const CACHE_MAX = 100;
 
 export function parsePorcelain(text: string): { commits: Record<string, BlameCommit>; lines: string[] } {
   const commits: Record<string, BlameCommit> = {};
@@ -81,8 +82,13 @@ export async function blameFile(relInput: unknown): Promise<BlameResult> {
     return { available: false, path: rel, reason: "This project is not a git repository, or has no commits yet." };
   }
   const key = `${head}:${stat.mtimeMs}:${stat.size}`;
-  const cached = cache.get(`${currentProject().id}:${rel}`);
-  if (cached?.key === key) return cached.result;
+  const cacheKey = `${currentProject().id}:${rel}`;
+  const cached = cache.get(cacheKey);
+  if (cached?.key === key) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, cached);
+    return cached.result;
+  }
 
   let result: BlameResult;
   try {
@@ -96,7 +102,9 @@ export async function blameFile(relInput: unknown): Promise<BlameResult> {
       reason: /no such path|not tracked|untracked/i.test(message) ? "Not committed yet." : /ignored/i.test(message) ? "Ignored by git." : message,
     };
   }
-  cache.set(`${currentProject().id}:${rel}`, { key, result });
+  cache.delete(cacheKey);
+  cache.set(cacheKey, { key, result });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
   return result;
 }
 

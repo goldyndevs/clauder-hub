@@ -300,6 +300,11 @@ export function forgetTranscript(id: string): void {
   sessions.delete(stateKey(id));
 }
 
+/** Drops everything read of a removed project's transcripts. */
+export function forgetProjectTranscripts(projectId: string): void {
+  for (const key of sessions.keys()) if (key.startsWith(`${projectId}:`)) sessions.delete(key);
+}
+
 function stateOf(id: string): SessionState | null {
   let state = sessions.get(stateKey(id));
   if (!state) {
@@ -493,14 +498,24 @@ export function startTranscriptWatcher(intervalMs = 1500): () => void {
   const seen = new Map<string, number>();
   const tick = () => {
     const files: Array<[string, string]> = [];
+    let unread = false;
     for (const dir of transcriptsDirs()) {
       try {
         for (const name of fs.readdirSync(dir)) if (name.endsWith(".jsonl")) files.push([dir, name]);
-      } catch {
-        // This account has no session in the project yet.
+      } catch (error) {
+        // This account has no session in the project yet; any other failure leaves the list as it was.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") unread = true;
       }
     }
     let listChanged = false;
+    // A transcript gone from every account's folder (deleted, or cleaned up by Claude Code) is forgotten.
+    const present = new Set(files.map(([, name]) => name.slice(0, -".jsonl".length)));
+    for (const id of seen.keys()) {
+      if (unread || present.has(id)) continue;
+      seen.delete(id);
+      forgetTranscript(id);
+      listChanged = true;
+    }
     for (const [dir, name] of files) {
       const id = name.slice(0, -".jsonl".length);
       let stamp = 0;

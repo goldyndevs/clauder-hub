@@ -12,7 +12,7 @@ import { leftRunning, resumeLeftRunning } from "./resume.js";
 import { claudeHome, hubHome, projectSlug, projectsDir } from "./paths.js";
 import { hostTerminalsAtStart } from "./ptyHost.js";
 import { adoptTerminals, killProjectTerminals, waitForExit } from "./terminals.js";
-import { startTranscriptWatcher } from "./transcripts.js";
+import { forgetProjectTranscripts, startTranscriptWatcher } from "./transcripts.js";
 
 /**
  * The projects this hub manages. Each keeps its own database under the hub's
@@ -254,6 +254,7 @@ export async function removeProject(id: string): Promise<void> {
     entry.project.db.close();
   }
   globalDb.prepare("DELETE FROM projects WHERE id = ?").run(id);
+  forgetProjectTranscripts(id);
   broadcast("projects", {});
 }
 

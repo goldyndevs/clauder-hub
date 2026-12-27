@@ -9,14 +9,40 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { filesApi } from "../lib/filesApi";
 import { openedFromTerminal, useOpenFiles } from "../lib/openFiles";
-import { projectApi } from "../lib/project";
+import { api } from "../lib/api";
+import { currentProjectId, projectApi } from "../lib/project";
 import { useStore } from "../lib/store";
 
 /** A path with a folder in it and a file name with an extension, optionally :line[:col]; absolute (C:\ or /) or relative. */
 const PATH = /(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@-]+[\\/])+[\w.@-]+\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?/g;
 
-/** The project-relative path a terminal link points at, or null when it is outside the project. */
-function projectPath(link: string): string | null {
+/** The roots of other projects, for the terminals of their sessions shown here (the Office, a foreign session). */
+const roots = new Map<string, string>();
+let rootsLoading: Promise<void> | null = null;
+function loadRoots(): void {
+  rootsLoading ??= api.projects().then(
+    (projects) => {
+      for (const project of projects) roots.set(project.id, project.root);
+      rootsLoading = null;
+    },
+    () => void (rootsLoading = null),
+  );
+}
+
+/** A terminal's project when it is not the one shown, else undefined. */
+function foreignOf(projectId: string | undefined): string | undefined {
+  return projectId && projectId !== currentProjectId() ? projectId : undefined;
+}
+
+/** The root of the terminal's project, with forward slashes and no trailing one; undefined while unknown. */
+function rootOf(projectId: string | undefined): string | undefined {
+  const foreign = foreignOf(projectId);
+  const root = foreign ? roots.get(foreign) : useStore.getState().health?.projectRoot;
+  return root?.replace(/\\/g, "/").replace(/\/$/, "");
+}
+
+/** The project-relative path a terminal link points at, or null when it is outside the terminal's project. */
+function projectPath(link: string, projectId?: string): string | null {
   let target = link;
   if (/^file:/i.test(target)) {
     try {
@@ -26,7 +52,7 @@ function projectPath(link: string): string | null {
     }
   }
   target = target.replace(/\\/g, "/").replace(/:\d+(?::\d+)?$/, "");
-  const root = useStore.getState().health?.projectRoot.replace(/\\/g, "/").replace(/\/$/, "");
+  const root = rootOf(projectId);
   if (/^([A-Za-z]:)?\//.test(target)) {
     if (!root || !target.toLowerCase().startsWith(`${root.toLowerCase()}/`)) return null;
     target = target.slice(root.length + 1);
@@ -36,24 +62,26 @@ function projectPath(link: string): string | null {
 }
 
 /** An absolute path outside the project (a temp folder, say), without its :line:col; null for anything else. */
-function localPath(link: string): string | null {
-  if (projectPath(link)) return null;
+function localPath(link: string, projectId?: string): string | null {
+  if (projectPath(link, projectId)) return null;
   const target = link.replace(/:\d+(?::\d+)?$/, "");
   return /^([A-Za-z]:[\\/]|\/)/.test(target) ? target : null;
 }
 
 const seen = new Map<string, { at: number; exists: Promise<boolean> }>();
 /** Only a file that is there gets a link; asked once per half minute per path. */
-function fileExists(link: string): Promise<boolean> {
-  const path = projectPath(link);
-  const local = path ? null : localPath(link);
+function fileExists(link: string, projectId?: string): Promise<boolean> {
+  const foreign = foreignOf(projectId);
+  const path = projectPath(link, projectId);
+  // Another project's file is looked up by its full path; this one's editor cannot open it.
+  const local = path ? (foreign ? `${rootOf(projectId)}/${path}` : null) : localPath(link, projectId);
   // A project path is only the same file within one project.
-  const key = path ? `${projectApi()}|${path}` : local;
+  const key = path ? `${foreign ?? projectApi()}|${path}` : local;
   if (!key) return Promise.resolve(false);
   const hit = seen.get(key);
   if (hit && Date.now() - hit.at < 30_000) return hit.exists;
   const exists = (
-    path
+    path && !foreign
       ? filesApi.stat(path)
       : fetch(`/api/local-file/stat?path=${encodeURIComponent(local!)}`).then((response) => response.json() as Promise<{ exists: boolean }>)
   ).then((stat) => stat.exists, () => false);
@@ -96,9 +124,9 @@ function logicalLine(term: Terminal, row: number): { text: string; cells: Array<
  * project root may hold spaces ("C:\Source code\..."), so the root is looked
  * for first; elsewhere a space ends a path. Text inside a web address is not one.
  */
-function pathsIn(text: string): Array<{ index: number; text: string }> {
+function pathsIn(text: string, projectId?: string): Array<{ index: number; text: string }> {
   const found: Array<{ index: number; text: string }> = [];
-  const root = useStore.getState().health?.projectRoot.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+  const root = rootOf(projectId)?.toLowerCase();
   const flat = text.replace(/\\/g, "/").toLowerCase();
   for (let at = root ? flat.indexOf(`${root}/`) : -1; root && at !== -1; at = flat.indexOf(`${root}/`, at + 1)) {
     const rest = /^[^\s:*?"<>|()]+(?::\d+(?::\d+)?)?/.exec(text.slice(at + root.length + 1));
@@ -117,10 +145,10 @@ function pathsIn(text: string): Array<{ index: number; text: string }> {
  * Ctrl (Cmd on a Mac) and click, as in a desktop terminal: the file opens in the hub's editor; closing it comes back here.
  * A file outside the project opens read only in a browser tab of its own (an image shows as one).
  */
-function openLink(event: MouseEvent, link: string, terminalId: string): boolean {
+function openLink(event: MouseEvent, link: string, terminalId: string, projectId?: string): boolean {
   if (!event.ctrlKey && !event.metaKey) return false;
-  const path = projectPath(link);
-  const local = path ? null : localPath(link);
+  const path = projectPath(link, projectId);
+  const local = path ? (foreignOf(projectId) ? `${rootOf(projectId)}/${path}` : null) : localPath(link, projectId);
   if (local) {
     window.open(`/api/local-file?path=${encodeURIComponent(local)}`, "_blank", "noopener");
     return true;
@@ -144,6 +172,8 @@ type TerminalState = "connecting" | "open" | "closed";
  */
 interface Kept {
   terminalId: string;
+  /** The project of the session it runs, set by the view showing it; undefined for the shown project. */
+  scope: { projectId?: string };
   term: Terminal;
   fit: FitAddon;
   search: SearchAddon;
@@ -186,6 +216,7 @@ function keep(terminalId: string): Kept {
   if (existing && existing.state !== "closed") return existing;
   existing?.dispose();
 
+  const scope: { projectId?: string } = {};
   const term = new Terminal({
     cursorBlink: true,
     fontFamily: 'ui-monospace, "Cascadia Mono", Consolas, SFMono-Regular, Menlo, monospace',
@@ -199,7 +230,7 @@ function keep(terminalId: string): Kept {
       allowNonHttpProtocols: true,
       activate: (event, uri) => {
         if (/^https?:/i.test(uri)) window.open(uri, "_blank", "noopener");
-        else openLink(event, uri, terminalId);
+        else openLink(event, uri, terminalId, scope.projectId);
       },
     },
     theme: {
@@ -219,17 +250,17 @@ function keep(terminalId: string): Kept {
     provideLinks: (y, callback) => {
       const { text, cells } = logicalLine(term, y - 1);
       // The paths on this row, a long one carried over from the row before or onto the next included.
-      const candidates = pathsIn(text).filter(
-        (item) => (projectPath(item.text) || localPath(item.text)) && cells.slice(item.index, item.index + item.text.length).some((cell) => cell.y === y),
+      const candidates = pathsIn(text, scope.projectId).filter(
+        (item) => (projectPath(item.text, scope.projectId) || localPath(item.text, scope.projectId)) && cells.slice(item.index, item.index + item.text.length).some((cell) => cell.y === y),
       );
       if (!candidates.length) return callback(undefined);
-      void Promise.all(candidates.map((item) => fileExists(item.text))).then((exists) => {
+      void Promise.all(candidates.map((item) => fileExists(item.text, scope.projectId))).then((exists) => {
         const links = candidates
           .filter((_, index) => exists[index])
           .map((item) => ({
             text: item.text,
             range: { start: cells[item.index], end: cells[item.index + item.text.length - 1] },
-            activate: (event: MouseEvent, link: string) => void openLink(event, link, terminalId),
+            activate: (event: MouseEvent, link: string) => void openLink(event, link, terminalId, scope.projectId),
           }));
         callback(links.length ? links : undefined);
       });
@@ -247,6 +278,7 @@ function keep(terminalId: string): Kept {
 
   const entry: Kept = {
     terminalId,
+    scope,
     term,
     fit,
     search,
@@ -391,6 +423,8 @@ export function TerminalView({ terminalId, onExit, projectId }: { terminalId: st
     sync();
     entry.onExit = onExit;
     entry.onFind = () => setFinding(true);
+    entry.scope.projectId = projectId;
+    if (foreignOf(projectId) && !roots.has(projectId!)) loadRoots();
     show(entry, host.current);
 
     const observer = new ResizeObserver(() => {
