@@ -57,6 +57,8 @@ export function SessionView({ id }: { id: string }) {
     setTab("terminal");
   }, [id]);
 
+  // The transcript only moves what the Activity tab shows; the terminal tab need not re-read it on every tick.
+  const detailTick = tab === "activity" ? transcriptTick : 0;
   useEffect(() => {
     let cancelled = false;
     api.session(id).then(
@@ -66,7 +68,7 @@ export function SessionView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, transcriptTick, interactionsTick, session?.status, session?.terminalId]);
+  }, [id, detailTick, interactionsTick, session?.status, session?.terminalId]);
 
   if (!session && missing) return <Empty title="This session is gone." hint="Its transcript may have been cleaned up by Claude Code." className="m-6" />;
   if (!session) return <div className="p-6 text-xs text-muted-foreground">Loading...</div>;

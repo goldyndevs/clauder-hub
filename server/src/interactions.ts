@@ -329,13 +329,18 @@ export async function routeReply(input: { sessionId?: string | null; interaction
 export function startInteractionSweeper(intervalMs = 2000): () => void {
   // Ticks for the project that started the sweeper.
   const timer = setInterval(bindProject(() => {
-    for (const item of listInteractions({ status: "open" })) {
-      if (item.kind !== "permission" && item.kind !== "question") continue;
-      const result = lastToolResultAt(item.sessionId);
-      if (result && Date.parse(result) > Date.parse(item.createdAt)) {
-        closeOpen(item.sessionId, "terminal", [item.kind]);
-        if (terminalForSession(item.sessionId)) setSessionStatus(item.sessionId, "running");
+    // A throw from a timer would take the whole hub down; the next tick tries again.
+    try {
+      for (const item of listInteractions({ status: "open" })) {
+        if (item.kind !== "permission" && item.kind !== "question") continue;
+        const result = lastToolResultAt(item.sessionId);
+        if (result && Date.parse(result) > Date.parse(item.createdAt)) {
+          closeOpen(item.sessionId, "terminal", [item.kind]);
+          if (terminalForSession(item.sessionId)) setSessionStatus(item.sessionId, "running");
+        }
       }
+    } catch (error) {
+      console.error("[interactions] sweep failed:", error);
     }
   }), intervalMs);
   return () => clearInterval(timer);

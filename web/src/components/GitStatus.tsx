@@ -31,7 +31,7 @@ export function GitStatus() {
   const git = useLive(read, ["files", "runs"]);
   const { reload } = git;
   useEffect(() => {
-    const timer = window.setInterval(reload, 30_000);
+    const timer = window.setInterval(() => document.visibilityState === "visible" && reload(), 30_000);
     window.addEventListener("focus", reload);
     return () => {
       window.clearInterval(timer);

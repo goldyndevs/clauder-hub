@@ -146,6 +146,11 @@ function allowedOrigin(origin: string | undefined, host: string): boolean {
   }
 }
 app.use((req, res, next) => {
+  // A browser sends no Origin on a same-origin GET, so a page whose name was rebound to 127.0.0.1
+  // could read through it; its Host still carries that name. Writes keep working through a tunnel (webhooks).
+  const hostName = (req.get("host") ?? "").replace(/:\d+$/, "").toLowerCase();
+  const localHost = hostName === "localhost" || hostName === "127.0.0.1" || hostName === "[::1]";
+  if (!localHost && (req.method === "GET" || req.method === "HEAD")) return void res.status(403).json({ error: "Host is not allowed." });
   if (allowedOrigin(req.get("origin"), req.get("host") ?? "")) return next();
   res.status(403).json({ error: "Origin is not allowed." });
 });

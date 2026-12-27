@@ -1,6 +1,7 @@
 import { bindProject, currentProject } from "./context.js";
 import fs from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { broadcast } from "./events.js";
 import { transcriptFile, transcriptsDirs } from "./paths.js";
 
@@ -37,6 +38,8 @@ interface Usage extends Tokens {
 class TranscriptAccumulator {
   offset = 0;
   partial = "";
+  /** Keeps a character cut in half by a read until the rest of it arrives. */
+  decoder = new StringDecoder("utf8");
   mtimeMs = 0;
   size = 0;
 
@@ -188,17 +191,27 @@ function refresh(file: string, acc: TranscriptAccumulator): boolean {
   acc.mtimeMs = stat.mtimeMs;
   if (stat.size === acc.offset) return true;
 
-  const fd = fs.openSync(file, "r");
+  // Deleted or moved since the stat (or locked, on Windows): read it on a later look.
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch {
+    acc.size = -1;
+    return false;
+  }
   try {
     const length = stat.size - acc.offset;
     const buffer = Buffer.alloc(length);
     fs.readSync(fd, buffer, 0, length, acc.offset);
     acc.offset = stat.size;
-    const text = acc.partial + buffer.toString("utf8");
+    const text = acc.partial + acc.decoder.write(buffer);
     const lines = text.split("\n");
     // The last piece is a line still being written.
     acc.partial = lines.pop() ?? "";
     for (const line of lines) if (line.trim()) acc.feed(line);
+  } catch {
+    acc.size = -1;
+    return false;
   } finally {
     fs.closeSync(fd);
   }

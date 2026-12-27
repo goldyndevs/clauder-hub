@@ -16,7 +16,7 @@ import { defaultToolset, normaliseToolset, toolsetSettings, type Toolset } from 
 import { purposeSystemPrompt, purposeTitle, type Purpose } from "./purposes.js";
 import { getProfile, profileEnv, profileOfSession, projectProfile, sharedSettings } from "./profiles.js";
 import { sessionEnvFromSettings } from "./hubSettings.js";
-import { listTranscripts, type TranscriptSummary } from "./transcripts.js";
+import { forgetTranscript, listTranscripts, type TranscriptSummary } from "./transcripts.js";
 
 export type Origin = "manual" | "cron" | "webhook" | "queue";
 export type SessionStatus = "running" | "idle" | "waiting" | "done" | "exited" | "external";
@@ -370,6 +370,8 @@ export async function moveSessionToProfile(sessionId: string, profileId: string)
     db.prepare("UPDATE sessions SET profile = ?, updated_at = ? WHERE id = ?").run(profileId, now(), sessionId);
     broadcast("sessions", { sessionId });
   } finally {
+    // What was read of it points at its old file: read it again from wherever it is now.
+    forgetTranscript(sessionId);
     // Resumed under whichever account holds it now: the new one, or the old one if the move failed.
     if (terminal) startSession({ resumeId: sessionId, cols: terminal.cols, rows: terminal.rows });
   }

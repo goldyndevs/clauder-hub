@@ -53,7 +53,22 @@ function hubRequest<T>(url: string, init?: RequestInit): Promise<T> {
   return call<T>(`/api${url}`, init);
 }
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
+/** GETs already on their way: views that read the same thing on the same tick share one request. */
+const inFlight = new Map<string, Promise<unknown>>();
+
+function call<T>(url: string, init?: RequestInit): Promise<T> {
+  if (init) return send<T>(url, init);
+  let pending = inFlight.get(url);
+  if (!pending) {
+    pending = send<T>(url);
+    inFlight.set(url, pending);
+    // Shared only with calls made in the same turn (one render's effects): a later call may follow a change and must ask again.
+    setTimeout(() => inFlight.delete(url), 0);
+  }
+  return pending as Promise<T>;
+}
+
+async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },

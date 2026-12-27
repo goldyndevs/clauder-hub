@@ -37,7 +37,23 @@ export class FilesError extends Error {
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+/** GETs already on their way: the tree and an open file read git changes on the same tick. */
+const inFlight = new Map<string, Promise<unknown>>();
+
+function request<T>(url: string, init?: RequestInit): Promise<T> {
+  if (init) return fetchJson<T>(url, init);
+  const key = `${projectApi()}/files${url}`;
+  let pending = inFlight.get(key);
+  if (!pending) {
+    pending = fetchJson<T>(url);
+    inFlight.set(key, pending);
+    // Shared only with calls made in the same turn (one render's effects): a later call may follow a change and must ask again.
+    setTimeout(() => inFlight.delete(key), 0);
+  }
+  return pending as Promise<T>;
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${projectApi()}/files${url}`, { ...init, headers: { "Content-Type": "application/json" } });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new FilesError(payload.error ?? response.statusText, response.status);

@@ -79,6 +79,8 @@ interface State {
 
 let source: EventSource | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionsSeq = 0;
+let openSeq = 0;
 
 /** A hand-typed hash can hold a stray "%"; it is then taken as written. */
 function decodePart(part: string): string {
@@ -326,15 +328,18 @@ export const useStore = create<State>((set, get) => {
     refreshSessions: async () => {
       const projectId = get().projectId;
       if (!projectId) return;
+      // Asked again on every tick: an older answer that lands late must not undo a newer one.
+      const seq = ++sessionsSeq;
       const sessions = await api.sessions();
-      if (get().projectId === projectId) set({ sessions });
+      if (seq === sessionsSeq && get().projectId === projectId) set({ sessions });
     },
 
     refreshOpen: async () => {
       const projectId = get().projectId;
       if (!projectId) return;
+      const seq = ++openSeq;
       const open = await api.interactions("open");
-      if (get().projectId === projectId) set({ open });
+      if (seq === openSeq && get().projectId === projectId) set({ open });
     },
 
     notify: (text, tone = "info") => {

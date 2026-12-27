@@ -47,7 +47,8 @@ const seen = new Map<string, { at: number; exists: Promise<boolean> }>();
 function fileExists(link: string): Promise<boolean> {
   const path = projectPath(link);
   const local = path ? null : localPath(link);
-  const key = path ?? local;
+  // A project path is only the same file within one project.
+  const key = path ? `${projectApi()}|${path}` : local;
   if (!key) return Promise.resolve(false);
   const hit = seen.get(key);
   if (hit && Date.now() - hit.at < 30_000) return hit.exists;

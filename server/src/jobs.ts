@@ -210,7 +210,12 @@ function schedule_(id: string): void {
       { protect: true },
       // A tick fires from a timer: it runs in the job's project.
       bindProject(() => {
-        enqueue({ job, source: "cron", payload: { firedAt: now() } });
+        // A throw here would leave croner's protect flag set and the job would never fire again.
+        try {
+          enqueue({ job, source: "cron", payload: { firedAt: now() } });
+        } catch (error) {
+          console.error(`[cron] ${job.name}:`, error);
+        }
       }),
     ),
   );
@@ -286,6 +291,12 @@ export function listRuns(limit = 100): Run[] {
   ).map(toRun);
 }
 
+/** One run by id, however old. */
+function getRun(id: string): Run | undefined {
+  const row = db.prepare("SELECT runs.*, jobs.name AS job_name FROM runs LEFT JOIN jobs ON jobs.id = runs.job_id WHERE runs.id = ?").get(id) as RunRow | undefined;
+  return row ? toRun(row) : undefined;
+}
+
 /** params are the job's parameter values; any left out take their default, a wrong type throws. */
 export function enqueue(input: { job?: Job; source: Run["source"]; payload?: unknown; params?: unknown; prompt?: string; category?: string; permissionMode?: string }): { run: Run; position: number } {
   const params = input.job ? resolveParams(input.job, input.params) : {};
@@ -308,7 +319,7 @@ export function enqueue(input: { job?: Job; source: Run["source"]; payload?: unk
   broadcast("jobs", {});
   const position = queuePosition(id);
   advance();
-  const run = listRuns(500).find((item) => item.id === id)!;
+  const run = getRun(id)!;
   return { run, position };
 }
 
@@ -323,7 +334,7 @@ function queuePosition(id: string): number {
  * queue moves on. Resume it later with resumeRun.
  */
 export function stopRun(id: string): void {
-  const run = listRuns(500).find((item) => item.id === id);
+  const run = getRun(id);
   if (!run || run.status !== "running" || !run.sessionId) throw new Error("That run is not running.");
   const terminal = terminalForSession(run.sessionId);
   if (!terminal) throw new Error("That run has no running terminal.");
@@ -335,7 +346,7 @@ export function stopRun(id: string): void {
  * at the back of the line, within the project's limit of runs at a time.
  */
 export function resumeRun(id: string): { run: Run; position: number } {
-  const run = listRuns(500).find((item) => item.id === id);
+  const run = getRun(id);
   if (!run?.sessionId) throw new Error("That run never started, so there is nothing to resume.");
   if (run.status === "queued" || run.status === "running") throw new Error("That run is already queued or running.");
   if (terminalForSession(run.sessionId)) throw new Error("Its session is already open.");
@@ -343,7 +354,7 @@ export function resumeRun(id: string): { run: Run; position: number } {
   broadcast("runs", {});
   const position = queuePosition(id);
   advance();
-  return { run: listRuns(500).find((item) => item.id === id)!, position };
+  return { run: getRun(id)!, position };
 }
 
 export function cancelRun(id: string): void {

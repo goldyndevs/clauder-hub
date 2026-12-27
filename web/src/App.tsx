@@ -27,6 +27,7 @@ import { FOCUS_SESSIONS_EVENT, MobileBar, Sidebar } from "./components/Sidebar";
 import { cn } from "./lib/cn";
 import { useOpenFiles } from "./lib/openFiles";
 import { ClaudeBanner } from "./components/ClaudeBanner";
+import { useShallow } from "zustand/react/shallow";
 import { useStore, type Page } from "./lib/store";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import { usePersistentWidth } from "./lib/usePersistentWidth";
@@ -95,7 +96,7 @@ const PAGE_VIEW: Record<Page, () => ReactNode> = {
 };
 
 export default function App() {
-  const { boot, view, toast, health, windowed, projectId } = useStore();
+  const { boot, view, toast, health, windowed, projectId } = useStore(useShallow((state) => ({ boot: state.boot, view: state.view, toast: state.toast, health: state.health, windowed: state.windowed, projectId: state.projectId })));
   const [error, setError] = useState<string | null>(null);
   const left = usePersistentWidth("clauder-hub:sidebar-width", 280, { min: 220, max: 480 });
   const right = usePersistentWidth("clauder-hub:live-panel-width", 260, { min: 200, max: 420 });

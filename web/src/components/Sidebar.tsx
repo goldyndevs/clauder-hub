@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
 import { ago, bytes, compact, totalTokens } from "../lib/format";
 import { api } from "../lib/api";
+import { useShallow } from "zustand/react/shallow";
 import { attempt, openWindow, useStore, type Page } from "../lib/store";
 import type { PurposeKind, Session } from "../lib/types";
 import { usePurpose } from "../lib/usePurpose";
@@ -293,7 +294,7 @@ export function MobileBar({ onMenu }: { onMenu: () => void }) {
  * a narrow window, where `onToggle` closes the drawer instead of collapsing.
  */
 export function Sidebar({ width, collapsed, onToggle, drawer = false }: { width: number | string; collapsed: boolean; onToggle: () => void; drawer?: boolean }) {
-  const { sessions, open, view, go, health } = useStore();
+  const { sessions, open, view, go, health } = useStore(useShallow((state) => ({ sessions: state.sessions, open: state.open, view: state.view, go: state.go, health: state.health })));
   const [query, setQuery] = useState("");
   const [folded, toggleGroup] = useFolded();
   const [tab, setTab] = useSidebarTab();
@@ -559,7 +560,7 @@ function SessionMenu({ session, x, y, onClose }: { session: Session; x: number; 
 }
 
 function SessionGroup({ title, sessions, action, flash = 0 }: { title: string; sessions: Session[]; action?: React.ReactNode; flash?: number }) {
-  const { view, go } = useStore();
+  const { view, go } = useStore(useShallow((state) => ({ view: state.view, go: state.go })));
   const [menu, setMenu] = useState<{ session: Session; x: number; y: number } | null>(null);
   // A touch held still for half a second opens the menu, and the click that follows does not navigate.
   const press = useRef<{ timer?: number; fired: boolean }>({ fired: false });

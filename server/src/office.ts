@@ -337,6 +337,12 @@ export function sendBackGoal(id: string, feedback: unknown, size: { cols?: unkno
 /** Every goal; one whose session has reported done since is moved to review, with its summary. */
 function goals(projects: Map<string, ProjectRef>): Goal[] {
   const rows = globalDb.prepare("SELECT * FROM office_goals ORDER BY created_at").all() as GoalRow[];
+  // Listed once per project, not once per goal: listing reads every transcript.
+  const views = new Map<string, ReturnType<typeof listSessions>>();
+  const viewsOf = (projectId: string) => {
+    if (!views.has(projectId)) views.set(projectId, listSessions());
+    return views.get(projectId)!;
+  };
   return rows.map((row) => {
     let session: Goal["session"] = null;
     // A goal opened as a terminal has no title of its own: it is what its session is called.
@@ -347,7 +353,7 @@ function goals(projects: Map<string, ProjectRef>): Goal[] {
         withProject(project, () => {
           const found = getSessionRow(row.session_id!);
           if (!found) return;
-          const view = listSessions().find((item) => item.id === row.session_id);
+          const view = viewsOf(project.id).find((item) => item.id === row.session_id);
           session = { status: found.status, live: view?.live ?? false };
           if (!title && view) title = view.title;
           if (row.status !== "doing" || found.status !== "done") return;
