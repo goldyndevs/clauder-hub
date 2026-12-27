@@ -411,11 +411,53 @@ function NameField({ holder, placeholder }: { holder: { value: string }; placeho
   );
 }
 
+/** A new account's name and how it signs in: /login in a session, or a long-lived token pasted here. */
+function NewAccountFields({ holder }: { holder: { value: string; method: "login" | "token"; token: string } }) {
+  const [method, setMethod] = useState(holder.method);
+  const [token, setToken] = useState(holder.token);
+  const choose = (value: "login" | "token") => {
+    setMethod(value);
+    holder.method = value;
+  };
+  return (
+    <div className="space-y-2 text-xs">
+      <NameField holder={holder} placeholder="Personal, Work, Client X..." />
+      <div role="radiogroup" aria-label="How it signs in" className="space-y-1">
+        <label className="flex cursor-pointer items-start gap-2">
+          <input type="radio" name="sign-in" className="mt-0.5" checked={method === "login"} onChange={() => choose("login")} />
+          <span>
+            Sign in with /login
+            <span className="block text-[11px] text-muted-foreground">Opens a session of the account to sign in through the browser.</span>
+          </span>
+        </label>
+        <label className="flex cursor-pointer items-start gap-2">
+          <input type="radio" name="sign-in" className="mt-0.5" checked={method === "token"} onChange={() => choose("token")} />
+          <span>
+            Paste a long-lived token
+            <span className="block text-[11px] text-muted-foreground">One from claude setup-token; the hub keeps it and starts the account's sessions with it.</span>
+          </span>
+        </label>
+      </div>
+      {method === "token" && (
+        <Input
+          type="password"
+          placeholder="sk-ant-oat01-..."
+          value={token}
+          onChange={(event) => {
+            setToken(event.target.value);
+            holder.token = event.target.value;
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 /**
  * The Claude accounts sessions run under. With one, just who it is; with more,
  * each one, the hub's default checked (a click on another makes it the
  * default), and per account: sign in, rename, remove. Adding one creates its
- * folder and opens a session in it to sign in.
+ * folder, then either opens a session in it to sign in or keeps a pasted token.
  */
 function Accounts() {
   const info = useProfileList();
@@ -463,14 +505,23 @@ function Accounts() {
     useStore.getState().notify("Sign in there with /login, then press the refresh icon.");
   };
   const add = () => {
-    const holder = { value: "" };
+    const holder = { value: "", method: "login" as "login" | "token", token: "" };
     void confirm({
       title: "Add a Claude account",
       description: "It gets a Claude folder of its own; skills, agents, plugins and settings are shared with the default one.",
-      body: <NameField holder={holder} placeholder="Personal, Work, Client X..." />,
-      confirmLabel: "Add and sign in",
+      body: <NewAccountFields holder={holder} />,
+      confirmLabel: "Add",
       run: async () => {
+        const token = holder.token.trim();
+        // Checked before the account is made, so a mistyped token leaves nothing behind.
+        if (holder.method === "token" && !/^sk-ant-[\w-]{20,}$/.test(token)) throw new Error("That does not look like a Claude Code token (sk-ant-...).");
         const profile = await api.createProfile(holder.value);
+        if (holder.method === "token") {
+          await api.saveProfileToken(profile.id, token);
+          await load(true);
+          useStore.getState().notify(`${profile.name} signs in with its long-lived token.`);
+          return;
+        }
         await load(true);
         await signIn({ ...profile, auth: null });
       },
