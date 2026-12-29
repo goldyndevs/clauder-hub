@@ -230,6 +230,8 @@ interface SessionState {
   file: string;
   acc: TranscriptAccumulator;
   subagents: Map<string, SubagentState>;
+  /** <size>:<mtime> of the file when its summary went into transcript_cache. */
+  cachedAt?: string;
   /** The main file's mtime when its subagents folder was last looked at for good (see SETTLED_MS). */
   subagentsSettledAt?: number;
 }
@@ -316,6 +318,8 @@ export function knownTranscriptFile(id: string): string | undefined {
 
 /** Drops what was read of a session, for one whose files were just deleted. */
 export function forgetTranscript(id: string): void {
+  const file = files.get(stateKey(id));
+  if (file) cachedHere.delete(file);
   sessions.delete(stateKey(id));
   files.delete(stateKey(id));
 }
@@ -323,7 +327,11 @@ export function forgetTranscript(id: string): void {
 /** Drops everything read of a removed project's transcripts. */
 export function forgetProjectTranscripts(projectId: string): void {
   for (const key of sessions.keys()) if (key.startsWith(`${projectId}:`)) sessions.delete(key);
-  for (const key of files.keys()) if (key.startsWith(`${projectId}:`)) files.delete(key);
+  for (const [key, file] of files) {
+    if (!key.startsWith(`${projectId}:`)) continue;
+    cachedHere.delete(file);
+    files.delete(key);
+  }
 }
 
 function stateOf(id: string): SessionState | null {
@@ -492,6 +500,9 @@ interface Entry {
   totals: () => TranscriptTotals;
 }
 
+/** Cached summaries already read from the database this run, by file: no query or parse on the next listing. */
+const cachedHere = new Map<string, { size: number; mtimeMs: number; entry: Entry }>();
+
 function fromCache(file: string): Entry | null {
   let stat: fs.Stats;
   try {
@@ -500,10 +511,14 @@ function fromCache(file: string): Entry | null {
     return null;
   }
   if (Date.now() - stat.mtimeMs < SETTLED_MS) return null;
+  const held = cachedHere.get(file);
+  if (held && held.size === stat.size && held.mtimeMs === stat.mtimeMs) return held.entry;
   const row = readCache.get(file) as { version: number; size: number; mtime_ms: number; summary: string | null; totals: string } | undefined;
   if (!row || row.version !== CACHE_VERSION || row.size !== stat.size || row.mtime_ms !== stat.mtimeMs) return null;
   try {
-    return { summary: row.summary ? (JSON.parse(row.summary) as TranscriptSummary) : null, totals: () => JSON.parse(row.totals) as TranscriptTotals };
+    const entry: Entry = { summary: row.summary ? (JSON.parse(row.summary) as TranscriptSummary) : null, totals: () => JSON.parse(row.totals) as TranscriptTotals };
+    cachedHere.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, entry });
+    return entry;
   } catch {
     return null;
   }
@@ -513,9 +528,12 @@ function fromCache(file: string): Entry | null {
 function entries(): Entry[] {
   const out: Entry[] = [];
   const settled: SessionState[] = [];
+  const letGo: SessionState[] = [];
   for (const [id, file] of transcriptFiles()) {
     files.set(stateKey(id), file);
     let state: SessionState | null | undefined = sessions.get(stateKey(id));
+    // Read here only to list it: let go once cached. One already held (opened, or live) stays held.
+    const readForList = !state;
     if (!state) {
       const hit = fromCache(file);
       if (hit) {
@@ -529,17 +547,21 @@ function entries(): Entry[] {
     refreshSubagents(state);
     const current = state;
     out.push({ summary: state.acc.startedAt ? summaryOf(state) : null, totals: () => totalsOf(current) });
-    if (state.acc.size > 0 && Date.now() - state.acc.mtimeMs > SETTLED_MS) settled.push(state);
+    if (state.acc.size <= 0 || Date.now() - state.acc.mtimeMs <= SETTLED_MS) continue;
+    // Written once per version of the file, not on every look at one that stays held.
+    if (state.cachedAt !== `${state.acc.size}:${state.acc.mtimeMs}`) settled.push(state);
+    if (readForList) letGo.push(state);
   }
   // Quiet ones are written down and let go: the next look takes them from the cache, not from memory.
-  if (settled.length) {
+  if (settled.length || letGo.length) {
     try {
       globalDb.transaction(() => {
         for (const state of settled) {
           writeCache.run(state.file, CACHE_VERSION, state.acc.size, state.acc.mtimeMs, state.acc.startedAt ? JSON.stringify(summaryOf(state)) : null, JSON.stringify(totalsOf(state)));
+          state.cachedAt = `${state.acc.size}:${state.acc.mtimeMs}`;
         }
       })();
-      for (const state of settled) sessions.delete(stateKey(state.id));
+      for (const state of letGo) sessions.delete(stateKey(state.id));
     } catch (error) {
       console.error("[transcripts] could not cache summaries:", (error as Error).message);
     }

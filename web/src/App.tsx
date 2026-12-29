@@ -1,23 +1,11 @@
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { AutomationPage } from "./components/AutomationPage";
-import { CategoriesPage } from "./components/CategoriesPage";
-import { ChannelsPage } from "./components/ChannelsPage";
-import { ClaudeSettingsPage } from "./components/ClaudeSettingsPage";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { ConfirmProvider } from "./components/Confirm";
-import { FileView } from "./components/FileView";
 import { ForeignSessionView } from "./components/ForeignSessionView";
-import { HubPromptsPage } from "./components/HubPromptsPage";
 import { GlobalShell, HubSettingsPage } from "./components/GlobalPage";
 import { GLOBAL_ID } from "./lib/project";
-import { InboxPage } from "./components/InboxPage";
 import { LivePanel, useLivePanel } from "./components/LivePanel";
-import { McpSuggestionsPage } from "./components/McpPage";
-import { OverviewPage } from "./components/OverviewPage";
-import { PresetsPage } from "./components/PresetsPage";
-import { DefinitionsPage, HooksPage, InstructionsPage, McpServersPage, PluginsPage } from "./components/ProjectPages";
 import { ResizeHandle } from "./components/ResizeHandle";
-import { VariablesPage } from "./components/VariablesPage";
 import { SessionView } from "./components/SessionView";
 import { GlobalLiveFeed, ShortcutKeys, useWaitingCount } from "./components/Shortcuts";
 import { FileTabs } from "./components/FileTabs";
@@ -31,6 +19,24 @@ import { useShallow } from "zustand/react/shallow";
 import { useStore, type Page } from "./lib/store";
 import { useMediaQuery } from "./lib/useMediaQuery";
 import { usePersistentWidth } from "./lib/usePersistentWidth";
+
+// Pages load when first opened: the first screen needs only the shell, the sidebar and a session.
+const AutomationPage = lazy(() => import("./components/AutomationPage").then((m) => ({ default: m.AutomationPage })));
+const CategoriesPage = lazy(() => import("./components/CategoriesPage").then((m) => ({ default: m.CategoriesPage })));
+const ChannelsPage = lazy(() => import("./components/ChannelsPage").then((m) => ({ default: m.ChannelsPage })));
+const ClaudeSettingsPage = lazy(() => import("./components/ClaudeSettingsPage").then((m) => ({ default: m.ClaudeSettingsPage })));
+const FileView = lazy(() => import("./components/FileView").then((m) => ({ default: m.FileView })));
+const HubPromptsPage = lazy(() => import("./components/HubPromptsPage").then((m) => ({ default: m.HubPromptsPage })));
+const InboxPage = lazy(() => import("./components/InboxPage").then((m) => ({ default: m.InboxPage })));
+const McpSuggestionsPage = lazy(() => import("./components/McpPage").then((m) => ({ default: m.McpSuggestionsPage })));
+const OverviewPage = lazy(() => import("./components/OverviewPage").then((m) => ({ default: m.OverviewPage })));
+const PresetsPage = lazy(() => import("./components/PresetsPage").then((m) => ({ default: m.PresetsPage })));
+const VariablesPage = lazy(() => import("./components/VariablesPage").then((m) => ({ default: m.VariablesPage })));
+const DefinitionsPage = lazy(() => import("./components/ProjectPages").then((m) => ({ default: m.DefinitionsPage })));
+const HooksPage = lazy(() => import("./components/ProjectPages").then((m) => ({ default: m.HooksPage })));
+const InstructionsPage = lazy(() => import("./components/ProjectPages").then((m) => ({ default: m.InstructionsPage })));
+const McpServersPage = lazy(() => import("./components/ProjectPages").then((m) => ({ default: m.McpServersPage })));
+const PluginsPage = lazy(() => import("./components/ProjectPages").then((m) => ({ default: m.PluginsPage })));
 
 const COLLAPSED_KEY = "clauder-hub:sidebar-collapsed";
 
@@ -193,10 +199,8 @@ export default function App() {
       <SessionView key={view.id} id={view.id} />
     ) : view.kind === "foreign" ? (
       <ForeignSessionView key={`${view.projectId}/${view.id}`} projectId={view.projectId} id={view.id} />
-    ) : view.kind === "file" ? (
-      <FileView key={view.path} path={view.path} />
     ) : (
-      PAGE_VIEW[view.page]()
+      <Suspense fallback={<div className="p-6 text-xs text-muted-foreground">Loading...</div>}>{view.kind === "file" ? <FileView key={view.path} path={view.path} /> : PAGE_VIEW[view.page]()}</Suspense>
     );
 
   return (

@@ -177,6 +177,8 @@ app.use("/api", hubApi);
 // The built dashboard, served from the same origin once packaged.
 const webDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (fs.existsSync(webDist)) {
+  // Built files carry a hash in their name, so the browser keeps them without asking again on each load.
+  app.use("/assets", express.static(path.join(webDist, "assets"), { immutable: true, maxAge: "1y" }));
   app.use(express.static(webDist));
   app.get("*", (_req, res) => res.sendFile(path.join(webDist, "index.html")));
 }

@@ -474,7 +474,7 @@ export function listSessions(): SessionView[] {
       openInteractions: open.get(id) ?? 0,
       done: parseJson(row?.done_json, null),
       purpose,
-      diskBytes: sessionDiskBytes(id),
+      diskBytes: sessionDiskBytes(id, !terminal && Boolean(summary?.lastAt) && Date.now() - Date.parse(summary!.lastAt!) > 6 * 3600_000),
       quiet: quiet.has(id),
       profile: profileOfSession(id) ?? row?.profile ?? null,
     };

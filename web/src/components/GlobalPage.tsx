@@ -1,5 +1,5 @@
 import { ArrowRight, BarChart3, Building2, Bell, BellOff, CalendarClock, Check, ChevronDown, ChevronRight, KeyRound, Settings, LogIn, Pencil, RefreshCw, ChevronsLeft, ChevronsRight, FolderGit2, FolderOpen, Inbox, LayoutGrid, Link, ListOrdered, Menu, Plus, Radio, Trash2, VolumeX, Wrench, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { cn } from "../lib/cn";
 import { bytes, compact, when } from "../lib/format";
@@ -27,7 +27,7 @@ import { Tooltip } from "./ui/Tooltip";
 import { LivePanel, useLivePanel } from "./LivePanel";
 import { ForeignSessionView } from "./ForeignSessionView";
 import { TokenSetupDialog } from "./TokenSetup";
-import { OfficePage } from "./OfficePage";
+const OfficePage = lazy(() => import("./OfficePage").then((m) => ({ default: m.OfficePage })));
 
 /** #/global's pages: they reuse the project page names, so the route reads #/global/inbox. */
 const GLOBAL_NAV: Array<{ page: Page; label: string; icon: typeof Inbox }> = [
@@ -994,7 +994,9 @@ export function GlobalShell() {
     ) : view.kind === "foreign" ? (
       <ForeignSessionView key={`${view.projectId}/${view.id}`} projectId={view.projectId} id={view.id} />
     ) : view.kind === "page" && view.page === "office" && settings?.office !== false ? (
-      <OfficePage />
+      <Suspense fallback={<div className="p-6 text-xs text-muted-foreground">Loading...</div>}>
+        <OfficePage />
+      </Suspense>
     ) : view.kind === "page" && view.page === "inbox" ? (
       <GlobalInbox />
     ) : view.kind === "page" && view.page === "hub-settings" ? (

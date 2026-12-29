@@ -80,7 +80,7 @@ function tempDirOf(id: string): string {
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
 }
 
-const diskCache = new Map<string, { bytes: number; at: number }>();
+const diskCache = new Map<string, { bytes: number; at: number; ttl: number }>();
 let diskSweptAt = Date.now();
 
 /**
@@ -88,11 +88,11 @@ let diskSweptAt = Date.now();
  * session list. Walking file snapshots is not free, so a count is kept a
  * minute; keyed by project root, since one session list exists per project.
  */
-export function sessionDiskBytes(id: string): number | null {
+export function sessionDiskBytes(id: string, quiet = false): number | null {
   if (!UUID.test(id)) return null;
   const key = `${projectRoot()}\0${id}`;
   const hit = diskCache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.bytes;
+  if (hit && Date.now() - hit.at < hit.ttl) return hit.bytes;
   let bytes: number | null = null;
   try {
     const plan = deletionPlan(id);
@@ -100,11 +100,12 @@ export function sessionDiskBytes(id: string): number | null {
   } catch {
     // A file went away mid-walk: counted again next time.
   }
-  if (bytes !== null) diskCache.set(key, { bytes, at: Date.now() });
+  // A quiet session's size barely moves: counted again within the hour, spread out so the walks do not all land together.
+  if (bytes !== null) diskCache.set(key, { bytes, at: Date.now(), ttl: quiet ? 30 * 60_000 + Math.random() * 30 * 60_000 : 60_000 });
   // Counts nobody asked for in a while (deleted sessions, removed projects) go, once a minute.
   if (Date.now() - diskSweptAt > 60_000) {
     diskSweptAt = Date.now();
-    for (const [stale, entry] of diskCache) if (Date.now() - entry.at > 10 * 60_000) diskCache.delete(stale);
+    for (const [stale, entry] of diskCache) if (Date.now() - entry.at > entry.ttl + 10 * 60_000) diskCache.delete(stale);
   }
   return bytes ?? hit?.bytes ?? null;
 }
