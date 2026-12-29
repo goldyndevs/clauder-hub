@@ -4,6 +4,7 @@ import { readAuth, setStatusEnv, type AuthInfo } from "./claudeCode.js";
 import { claudeSettings } from "./claudeSettings.js";
 import { globalDb, now } from "./db.js";
 import { claudeHome, hubHome, setExtraConfigDirs, transcriptFile } from "./paths.js";
+import { knownTranscriptFile } from "./transcripts.js";
 
 /**
  * Several Claude accounts on one machine. Each account is a profile: a
@@ -97,8 +98,10 @@ export function projectProfile(): string {
 
 /** The account whose folder holds a session's transcript; null before it has written one. */
 export function profileOfSession(sessionId: string): string | null {
-  const file = transcriptFile(sessionId);
-  if (!fs.existsSync(file)) return null;
+  // A transcript already read is where it was read from (a move or a delete forgets it); the session list asks for every one.
+  const known = knownTranscriptFile(sessionId);
+  const file = known ?? transcriptFile(sessionId);
+  if (!known && !fs.existsSync(file)) return null;
   // <config dir>/projects/<project slug>/<id>.jsonl
   const configDir = path.resolve(file, "..", "..", "..").toLowerCase();
   return listProfiles().find((profile) => path.resolve(profile.configDir).toLowerCase() === configDir)?.id ?? null;

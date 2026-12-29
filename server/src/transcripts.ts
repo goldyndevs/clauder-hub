@@ -229,7 +229,16 @@ interface SessionState {
   file: string;
   acc: TranscriptAccumulator;
   subagents: Map<string, SubagentState>;
+  /** The main file's mtime when its subagents folder was last looked at for good (see SETTLED_MS). */
+  subagentsSettledAt?: number;
 }
+
+/**
+ * A conversation untouched this long has no subagent still running: its subagents folder is read
+ * once more, then left alone until the conversation moves again. Most have no such folder, and
+ * asking for a missing one thousands of times every couple of seconds is what kept the CPU busy.
+ */
+const SETTLED_MS = 6 * 3600_000;
 
 /** Every project's read transcripts, keyed <project id>:<session id>: a state holds its project's file. */
 const sessions = new Map<string, SessionState>();
@@ -266,6 +275,8 @@ function skillsOf(calls: Iterable<ToolCall>, commands: Map<string, number>): Rec
 }
 
 function refreshSubagents(state: SessionState): boolean {
+  if (state.subagentsSettledAt === state.acc.mtimeMs) return false;
+  if (Date.now() - state.acc.mtimeMs > SETTLED_MS) state.subagentsSettledAt = state.acc.mtimeMs;
   const dir = path.join(path.dirname(state.file), state.id, "subagents");
   let names: string[];
   try {
@@ -293,6 +304,11 @@ function refreshSubagents(state: SessionState): boolean {
     if (refresh(path.join(dir, name), sub.acc)) changed = true;
   }
   return changed;
+}
+
+/** The file a session's transcript was read from, without looking on disk; undefined when not read yet. */
+export function knownTranscriptFile(id: string): string | undefined {
+  return sessions.get(stateKey(id))?.file;
 }
 
 /** Drops what was read of a session, for one whose files were just deleted. */
@@ -524,13 +540,15 @@ export function startTranscriptWatcher(intervalMs = 1500): () => void {
       } catch {
         continue;
       }
-      // Subagents write to their own files while the main one stays still.
-      try {
-        for (const sub of fs.readdirSync(path.join(dir, id, "subagents"))) {
-          if (sub.endsWith(".jsonl")) stamp = Math.max(stamp, fs.statSync(path.join(dir, id, "subagents", sub)).mtimeMs);
+      // Subagents write to their own files while the main one stays still; not in a long quiet one (SETTLED_MS).
+      if (Date.now() - stamp < SETTLED_MS) {
+        try {
+          for (const sub of fs.readdirSync(path.join(dir, id, "subagents"))) {
+            if (sub.endsWith(".jsonl")) stamp = Math.max(stamp, fs.statSync(path.join(dir, id, "subagents", sub)).mtimeMs);
+          }
+        } catch {
+          // No subagents yet.
         }
-      } catch {
-        // No subagents yet.
       }
       const before = seen.get(id);
       if (before === stamp) continue;
