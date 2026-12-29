@@ -2,6 +2,7 @@ import { bindProject, currentProject } from "./context.js";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { globalDb } from "./db.js";
 import { broadcast } from "./events.js";
 import { transcriptFile, transcriptsDirs } from "./paths.js";
 
@@ -242,6 +243,8 @@ const SETTLED_MS = 6 * 3600_000;
 
 /** Every project's read transcripts, keyed <project id>:<session id>: a state holds its project's file. */
 const sessions = new Map<string, SessionState>();
+/** Where each listed transcript lives, same keys: a transcript served from the cache has no state. */
+const files = new Map<string, string>();
 const stateKey = (id: string) => `${currentProject().id}:${id}`;
 
 function sumTokens(usages: Iterable<Usage>): { total: Tokens; byModel: Record<string, Tokens> } {
@@ -308,17 +311,19 @@ function refreshSubagents(state: SessionState): boolean {
 
 /** The file a session's transcript was read from, without looking on disk; undefined when not read yet. */
 export function knownTranscriptFile(id: string): string | undefined {
-  return sessions.get(stateKey(id))?.file;
+  return sessions.get(stateKey(id))?.file ?? files.get(stateKey(id));
 }
 
 /** Drops what was read of a session, for one whose files were just deleted. */
 export function forgetTranscript(id: string): void {
   sessions.delete(stateKey(id));
+  files.delete(stateKey(id));
 }
 
 /** Drops everything read of a removed project's transcripts. */
 export function forgetProjectTranscripts(projectId: string): void {
   for (const key of sessions.keys()) if (key.startsWith(`${projectId}:`)) sessions.delete(key);
+  for (const key of files.keys()) if (key.startsWith(`${projectId}:`)) files.delete(key);
 }
 
 function stateOf(id: string): SessionState | null {
@@ -414,31 +419,146 @@ function allUsages(state: SessionState): Usage[] {
   return [...seen.values()];
 }
 
-/** The session ids with a transcript, in every account's folder. */
-function transcriptIds(): string[] {
-  const ids = new Set<string>();
+/** Each session with a transcript and its file, in every account's folder (the first folder holding it, as transcriptFile picks). */
+function transcriptFiles(): Map<string, string> {
+  const found = new Map<string, string>();
   for (const dir of transcriptsDirs()) {
     try {
-      for (const name of fs.readdirSync(dir)) if (name.endsWith(".jsonl")) ids.add(name.slice(0, -".jsonl".length));
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith(".jsonl")) continue;
+        const id = name.slice(0, -".jsonl".length);
+        if (!found.has(id)) found.set(id, path.join(dir, name));
+      }
     } catch {
       // This account has no session in the project yet.
     }
   }
-  return [...ids];
+  return found;
+}
+
+/** What the stats and the toolset need of a transcript, main thread and subagents together. */
+export interface TranscriptTotals {
+  id: string;
+  startedAt: string | null;
+  tokens: Tokens;
+  tokensByModel: Record<string, Tokens>;
+  tools: Record<string, { count: number; errors: number }>;
+  skills: Record<string, number>;
+  agents: Array<{ agentType: string; tokens: Tokens }>;
+}
+
+function totalsOf(state: SessionState): TranscriptTotals {
+  const everyCall = [...state.acc.tools.values(), ...[...state.subagents.values()].flatMap((sub) => ownTools(state, sub))];
+  const all = sumTokens(allUsages(state));
+  return {
+    id: state.id,
+    startedAt: state.acc.startedAt,
+    tokens: all.total,
+    tokensByModel: all.byModel,
+    tools: countTools(everyCall),
+    skills: skillsOf(everyCall, state.acc.commands),
+    agents: [...state.subagents.values()].map((sub) => ({
+      agentType: sub.meta.agentType ?? (sub.meta.toolUseId ? state.acc.agentCalls.get(sub.meta.toolUseId)?.subagentType : undefined) ?? "agent",
+      tokens: sumTokens(ownUsages(state, sub)).total,
+    })),
+  };
+}
+
+/**
+ * A quiet transcript's summary and totals, kept in the hub's database so a start does not parse
+ * every transcript again (gigabytes on a busy machine). Used only while the file is exactly as it
+ * was (size and mtime) and quiet (SETTLED_MS, so its subagents are done too); bump the version
+ * when what is read from a transcript changes.
+ */
+const CACHE_VERSION = 1;
+globalDb.exec(`
+CREATE TABLE IF NOT EXISTS transcript_cache (
+  file     TEXT PRIMARY KEY,
+  version  INTEGER NOT NULL,
+  size     INTEGER NOT NULL,
+  mtime_ms REAL NOT NULL,
+  summary  TEXT,
+  totals   TEXT NOT NULL
+);
+`);
+const readCache = globalDb.prepare("SELECT version, size, mtime_ms, summary, totals FROM transcript_cache WHERE file = ?");
+const writeCache = globalDb.prepare(
+  "INSERT INTO transcript_cache (file, version, size, mtime_ms, summary, totals) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(file) DO UPDATE SET version = excluded.version, size = excluded.size, mtime_ms = excluded.mtime_ms, summary = excluded.summary, totals = excluded.totals",
+);
+
+interface Entry {
+  /** Null for a session that never got past start-up (a /resume picker, an instant exit): it says nothing. */
+  summary: TranscriptSummary | null;
+  totals: () => TranscriptTotals;
+}
+
+function fromCache(file: string): Entry | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return null;
+  }
+  if (Date.now() - stat.mtimeMs < SETTLED_MS) return null;
+  const row = readCache.get(file) as { version: number; size: number; mtime_ms: number; summary: string | null; totals: string } | undefined;
+  if (!row || row.version !== CACHE_VERSION || row.size !== stat.size || row.mtime_ms !== stat.mtimeMs) return null;
+  try {
+    return { summary: row.summary ? (JSON.parse(row.summary) as TranscriptSummary) : null, totals: () => JSON.parse(row.totals) as TranscriptTotals };
+  } catch {
+    return null;
+  }
+}
+
+/** Every transcript of the project: from the cache when quiet and unchanged, else read (and cached once quiet). */
+function entries(): Entry[] {
+  const out: Entry[] = [];
+  const settled: SessionState[] = [];
+  for (const [id, file] of transcriptFiles()) {
+    files.set(stateKey(id), file);
+    let state: SessionState | null | undefined = sessions.get(stateKey(id));
+    if (!state) {
+      const hit = fromCache(file);
+      if (hit) {
+        out.push(hit);
+        continue;
+      }
+      state = stateOf(id);
+      if (!state) continue;
+    }
+    refresh(state.file, state.acc);
+    refreshSubagents(state);
+    const current = state;
+    out.push({ summary: state.acc.startedAt ? summaryOf(state) : null, totals: () => totalsOf(current) });
+    if (state.acc.size > 0 && Date.now() - state.acc.mtimeMs > SETTLED_MS) settled.push(state);
+  }
+  // Quiet ones are written down and let go: the next look takes them from the cache, not from memory.
+  if (settled.length) {
+    try {
+      globalDb.transaction(() => {
+        for (const state of settled) {
+          writeCache.run(state.file, CACHE_VERSION, state.acc.size, state.acc.mtimeMs, state.acc.startedAt ? JSON.stringify(summaryOf(state)) : null, JSON.stringify(totalsOf(state)));
+        }
+      })();
+      for (const state of settled) sessions.delete(stateKey(state.id));
+    } catch (error) {
+      console.error("[transcripts] could not cache summaries:", (error as Error).message);
+    }
+  }
+  return out;
 }
 
 export function listTranscripts(): TranscriptSummary[] {
-  const summaries: TranscriptSummary[] = [];
-  for (const id of transcriptIds()) {
-    const state = stateOf(id);
-    if (!state) continue;
-    refresh(state.file, state.acc);
-    refreshSubagents(state);
-    // Sessions that never got past start-up (a /resume picker, an instant exit) say nothing.
-    if (!state.acc.startedAt) continue;
-    summaries.push(summaryOf(state));
-  }
+  const summaries = entries()
+    .map((entry) => entry.summary)
+    .filter((summary): summary is TranscriptSummary => summary !== null);
   return summaries.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
+}
+
+/** The totals of every transcript that got past start-up, for the stats and the toolset. */
+export function listTranscriptTotals(): TranscriptTotals[] {
+  return entries()
+    .filter((entry) => entry.summary !== null)
+    .map((entry) => entry.totals());
 }
 
 export function transcriptDetail(id: string): TranscriptDetail | null {

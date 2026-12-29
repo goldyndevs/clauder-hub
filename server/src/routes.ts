@@ -30,7 +30,7 @@ import { killTerminal, stopAllTerminals, terminalForSession } from "./terminals.
 import { isPurpose, purposeNote, purposeTitle } from "./purposes.js";
 import { deleteSession, deletionPlan, setSessionTitle } from "./sessionFiles.js";
 import { deletePreset, listPresets, normaliseToolset, savePreset, setDefaultItem, toolsetCatalog } from "./toolset.js";
-import { listTranscripts, transcriptDetail, type Tokens } from "./transcripts.js";
+import { listTranscriptTotals, transcriptDetail, type Tokens } from "./transcripts.js";
 
 /** One project's API, mounted at /api/p/<project id> with that project as the context (see index.ts). */
 export const api = express.Router();
@@ -512,21 +512,20 @@ api.get(
     const tools: Record<string, { count: number; errors: number }> = {};
     const skills: Record<string, number> = {};
     const agents: Record<string, { count: number; tokens: Tokens }> = {};
-    const sessions = listTranscripts();
-    for (const summary of sessions) {
-      const detail = transcriptDetail(summary.id);
-      if (!detail) continue;
-      add(tokens, detail.totals.tokens);
-      for (const [model, value] of Object.entries(detail.totals.tokensByModel)) add((byModel[model] ??= zero()), value);
+    // Totals, not details: a quiet transcript's come from the cache without parsing it.
+    const sessions = listTranscriptTotals();
+    for (const detail of sessions) {
+      add(tokens, detail.tokens);
+      for (const [model, value] of Object.entries(detail.tokensByModel)) add((byModel[model] ??= zero()), value);
       const day = (detail.startedAt ?? "").slice(0, 10);
-      if (day) add((byDay[day] ??= zero()), detail.totals.tokens);
-      for (const [name, value] of Object.entries(detail.totals.tools)) {
+      if (day) add((byDay[day] ??= zero()), detail.tokens);
+      for (const [name, value] of Object.entries(detail.tools)) {
         const entry = (tools[name] ??= { count: 0, errors: 0 });
         entry.count += value.count;
         entry.errors += value.errors;
       }
       for (const [name, count] of Object.entries(detail.skills)) skills[name] = (skills[name] ?? 0) + count;
-      for (const sub of detail.subagents) {
+      for (const sub of detail.agents) {
         const entry = (agents[sub.agentType] ??= { count: 0, tokens: zero() });
         entry.count += 1;
         add(entry.tokens, sub.tokens);

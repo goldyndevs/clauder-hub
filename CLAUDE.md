@@ -80,6 +80,9 @@ channels (Slack, Telegram, webhooks) that relay what sessions ask.
   Code writes. The format is private: read every field defensively, and
   dedupe usage by `message.id` (one line per content block repeats it) and a
   fork's inherited lines against its parent.
+  A transcript quiet for six hours has its summary and totals kept in the
+  global `transcript_cache` (keyed by file, size and mtime) and is not parsed
+  again; bump `CACHE_VERSION` when what is read from a transcript changes.
 - **Several Claude accounts.** `profiles.ts`: an account is a Claude config
   folder (`CLAUDE_CONFIG_DIR`); "default" is `~/.claude`, the others live in
   `~/.clauder-hub/profiles/<id>` with skills, agents, commands, rules, output

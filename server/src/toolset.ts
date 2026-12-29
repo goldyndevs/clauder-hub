@@ -2,7 +2,7 @@ import { nanoid } from "nanoid";
 import { db, now, parseJson } from "./db.js";
 import { broadcast } from "./events.js";
 import { readInventory } from "./inventory.js";
-import { listTranscripts, transcriptDetail } from "./transcripts.js";
+import { listTranscriptTotals } from "./transcripts.js";
 
 /**
  * What one session may use. Everything is on unless listed here; the lists
@@ -62,8 +62,8 @@ function mcpPrefix(server: { name: string; scope: string; plugin?: string }): st
 /** claude.ai connectors live in the account, not a file; the ones this project has called are known from its transcripts. */
 function connectorsSeen(): string[] {
   const prefixes = new Set<string>();
-  for (const summary of listTranscripts()) {
-    for (const name of Object.keys(transcriptDetail(summary.id)?.totals.tools ?? {})) {
+  for (const totals of listTranscriptTotals()) {
+    for (const name of Object.keys(totals.tools)) {
       const match = /^(mcp__claude_ai_[A-Za-z0-9_-]+?)__/.exec(name);
       if (match) prefixes.add(match[1]);
     }
