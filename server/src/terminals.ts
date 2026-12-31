@@ -1,3 +1,4 @@
+import { SerializeAddon } from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
 import { nanoid } from "nanoid";
 import type { WebSocket } from "ws";
@@ -25,15 +26,16 @@ export interface Terminal {
   pty: HostPty;
   startedAt: string;
   clients: Set<WebSocket>;
-  /** Recent output, replayed to a client that attaches later. */
-  backlog: string[];
-  backlogSize: number;
+  /** Clients attaching now: what is printed until the screen is handed to them, sent right after it. */
+  joining: Map<WebSocket, string[]>;
   /** When it last printed anything (ms), for telling a run that waits from one that works (watchdog.ts). */
   lastOutputAt: number;
   cols: number;
   rows: number;
   /** The screen as a terminal would show it now, kept on the hub, so a dialog is read from its real lines (watchdog.ts). */
   screen: InstanceType<typeof headless.Terminal>;
+  /** Writes the screen (and its scrollback) out as the escapes that draw it again: what a client that attaches gets. */
+  serializer: SerializeAddon;
   /** Stopped on purpose to be resumed at once (an MCP was installed), so its exit ends nothing. */
   restarting?: boolean;
   /** Closed by the hub because the task is done. */
@@ -44,7 +46,8 @@ export interface Terminal {
   utility?: boolean;
 }
 
-const BACKLOG_LIMIT = 2 * 1024 * 1024;
+/** Lines above the screen a client that attaches gets back. */
+const SCROLLBACK = 1000;
 const terminals = new Map<string, Terminal>();
 const exitListeners = new Set<(terminal: Terminal, exitCode: number) => void>();
 
@@ -140,23 +143,20 @@ function track(base: Pick<Terminal, "id" | "sessionId" | "token" | "projectId" |
   const terminal: Terminal = {
     ...base,
     clients: new Set(),
-    backlog: backlog ? [backlog] : [],
-    backlogSize: backlog.length,
+    joining: new Map(),
     lastOutputAt: Date.now(),
-    screen: new headless.Terminal({ cols: base.cols, rows: base.rows, scrollback: 200, allowProposedApi: true }),
+    screen: new headless.Terminal({ cols: base.cols, rows: base.rows, scrollback: SCROLLBACK, allowProposedApi: true }),
+    serializer: new SerializeAddon(),
   };
+  terminal.screen.loadAddon(terminal.serializer);
   if (backlog) terminal.screen.write(backlog);
   terminals.set(terminal.id, terminal);
 
   // Output arrives from the host's pipe: each handler is put back in this terminal's project.
   child.onData(bindProject((data: string) => {
-    terminal.backlog.push(data);
     terminal.screen.write(data);
-    terminal.backlogSize += data.length;
     terminal.lastOutputAt = Date.now();
-    while (terminal.backlogSize > BACKLOG_LIMIT && terminal.backlog.length > 1) {
-      terminal.backlogSize -= terminal.backlog.shift()!.length;
-    }
+    for (const early of terminal.joining.values()) early.push(data);
     const frame = JSON.stringify({ type: "output", data });
     for (const client of terminal.clients) if (client.readyState === client.OPEN) client.send(frame);
   }));
@@ -206,8 +206,18 @@ export function allTerminals(): Terminal[] {
 }
 
 export function attachClient(terminal: Terminal, socket: WebSocket): void {
-  terminal.clients.add(socket);
-  if (terminal.backlog.length) socket.send(JSON.stringify({ type: "output", data: terminal.backlog.join("") }));
+  // The screen as it is now, not the raw output that drew it: replaying a cut-off stream of a TUI that
+  // redraws in place leaves a garbled screen, and what is typed at the prompt looks gone. Output that
+  // arrives before the screen has taken in everything up to here follows it, in order.
+  const early: string[] = [];
+  terminal.joining.set(socket, early);
+  terminal.screen.write("", () => {
+    terminal.joining.delete(socket);
+    if (socket.readyState !== socket.OPEN) return;
+    const data = terminal.serializer.serialize({ scrollback: SCROLLBACK }) + early.join("");
+    if (data) socket.send(JSON.stringify({ type: "output", data }));
+    terminal.clients.add(socket);
+  });
   socket.on("message", (raw) => {
     let message: any;
     try {
@@ -218,7 +228,10 @@ export function attachClient(terminal: Terminal, socket: WebSocket): void {
     if (message?.type === "input" && typeof message.data === "string") terminal.pty.write(message.data);
     else if (message?.type === "resize") resizeTerminal(terminal, Number(message.cols), Number(message.rows));
   });
-  socket.on("close", () => terminal.clients.delete(socket));
+  socket.on("close", () => {
+    terminal.clients.delete(socket);
+    terminal.joining.delete(socket);
+  });
 }
 
 function resizeTerminal(terminal: Terminal, cols: number, rows: number): void {
