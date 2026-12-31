@@ -391,6 +391,20 @@ const SHARED_SCOPES = new Set(["user", "plugin", "built-in"]);
 /** Reads every project in its own context; given by routes.ts, which owns that loop. */
 type Across = <T>(read: (info: { id: string; name: string }) => T) => T[];
 
+/**
+ * A project's agents, read again at most every half minute: the office redraws on every transcript
+ * line of a live session, and the inventory reads every settings, plugin and agent file.
+ */
+const AGENTS_MS = 30_000;
+const agentsRead = new Map<string, { at: number; agents: ReturnType<typeof readInventory>["agents"] }>();
+function agentsOf(projectId: string): ReturnType<typeof readInventory>["agents"] {
+  const held = agentsRead.get(projectId);
+  if (held && Date.now() - held.at < AGENTS_MS) return held.agents;
+  const agents = readInventory().agents;
+  agentsRead.set(projectId, { at: Date.now(), agents });
+  return agents;
+}
+
 export function office(across: Across) {
   const set = departmentsBy("set");
   const guesses = departmentsBy("guess");
@@ -398,7 +412,7 @@ export function office(across: Across) {
 
   const perProject = across((info) => {
     const project = { id: info.id, name: info.name };
-    for (const agent of readInventory().agents) {
+    for (const agent of agentsOf(info.id)) {
       const shared = SHARED_SCOPES.has(agent.scope);
       const key = shared ? agent.name : `${info.id}:${agent.name}`;
       if (agents.has(key)) continue;

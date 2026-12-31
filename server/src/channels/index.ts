@@ -7,7 +7,7 @@ import { present } from "../presentation.js";
 import { renderPrompt } from "../prompts.js";
 import { pickNumbers } from "../smallModel.js";
 import { terminalForSession } from "../terminals.js";
-import { dashboardUrl, hubUrl, listSessions } from "../sessions.js";
+import { dashboardUrl, hubUrl, sessionCounts } from "../sessions.js";
 import { answerPrompt, focusedSession, interpret, isCommand, isHubCommand, resumeWith, runCommand, takesPrompt, type CommandOptions } from "./commands.js";
 import { createDevice, deviceInfo } from "./device.js";
 import { createHttp, httpInfo } from "./http.js";
@@ -462,10 +462,7 @@ function projectChoices(): Project[] {
 
 function countsOf(project: Project): { running: number; waiting: number } {
   try {
-    return withProject(project, () => {
-      const sessions = listSessions();
-      return { running: sessions.filter((session) => session.live).length, waiting: sessions.filter((session) => session.status === "waiting").length };
-    });
+    return withProject(project, sessionCounts);
   } catch {
     return { running: 0, waiting: 0 };
   }

@@ -1,4 +1,4 @@
-import { bindProject, currentProject } from "./context.js";
+import { bindProject, currentProject, withProject } from "./context.js";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -503,7 +503,8 @@ interface Entry {
 /** Cached summaries already read from the database this run, by file: no query or parse on the next listing. */
 const cachedHere = new Map<string, { size: number; mtimeMs: number; entry: Entry }>();
 
-function fromCache(file: string): Entry | null {
+/** The cached entry; "uncached" for a quiet file with nothing usable in the cache yet, null for one still in use. */
+function fromCache(file: string): Entry | "uncached" | null {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(file);
@@ -514,13 +515,69 @@ function fromCache(file: string): Entry | null {
   const held = cachedHere.get(file);
   if (held && held.size === stat.size && held.mtimeMs === stat.mtimeMs) return held.entry;
   const row = readCache.get(file) as { version: number; size: number; mtime_ms: number; summary: string | null; totals: string } | undefined;
-  if (!row || row.version !== CACHE_VERSION || row.size !== stat.size || row.mtime_ms !== stat.mtimeMs) return null;
+  if (!row || row.version !== CACHE_VERSION || row.size !== stat.size || row.mtime_ms !== stat.mtimeMs) return "uncached";
   try {
     const entry: Entry = { summary: row.summary ? (JSON.parse(row.summary) as TranscriptSummary) : null, totals: () => JSON.parse(row.totals) as TranscriptTotals };
     cachedHere.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, entry });
     return entry;
   } catch {
-    return null;
+    return "uncached";
+  }
+}
+
+function writeState(state: SessionState): void {
+  writeCache.run(state.file, CACHE_VERSION, state.acc.size, state.acc.mtimeMs, state.acc.startedAt ? JSON.stringify(summaryOf(state)) : null, JSON.stringify(totalsOf(state)));
+  state.cachedAt = `${state.acc.size}:${state.acc.mtimeMs}`;
+}
+
+/** Projects whose quiet transcripts have all been read into the cache once this run, and those being read now. */
+const warmed = new Set<string>();
+const warming = new Set<string>();
+
+/**
+ * Reads the quiet transcripts the cache does not hold yet (a first start: gigabytes), newest first,
+ * one file at a time so the hub keeps answering; until it is through, listings leave them out and
+ * fill in as it goes. Started by the first listing of the project.
+ */
+async function warmCache(): Promise<void> {
+  const project = currentProject();
+  if (warmed.has(project.id) || warming.has(project.id)) return;
+  warming.add(project.id);
+  const inProject = <T>(run: () => T): T => withProject(project, run);
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    const todo = inProject(() =>
+      [...transcriptFiles()]
+        .filter(([, file]) => fromCache(file) === "uncached")
+        .map(([id, file]) => ({ id, file, mtime: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+        .sort((a, b) => b.mtime - a.mtime),
+    );
+    let told = Date.now();
+    for (const { id } of todo) {
+      await new Promise((resolve) => setImmediate(resolve));
+      inProject(() => {
+        if (sessions.has(stateKey(id))) return;
+        const state = stateOf(id);
+        if (!state) return;
+        try {
+          refresh(state.file, state.acc);
+          refreshSubagents(state);
+          if (state.acc.size > 0 && Date.now() - state.acc.mtimeMs > SETTLED_MS) writeState(state);
+        } catch (error) {
+          console.error("[transcripts] could not read", state.file, (error as Error).message);
+        } finally {
+          sessions.delete(stateKey(id));
+        }
+        if (Date.now() - told > 1500) {
+          told = Date.now();
+          broadcast("sessions", {});
+        }
+      });
+    }
+  } finally {
+    warming.delete(project.id);
+    warmed.add(project.id);
+    inProject(() => broadcast("sessions", {}));
   }
 }
 
@@ -529,6 +586,8 @@ function entries(): Entry[] {
   const out: Entry[] = [];
   const settled: SessionState[] = [];
   const letGo: SessionState[] = [];
+  const warm = warmed.has(currentProject().id);
+  if (!warm) void warmCache();
   for (const [id, file] of transcriptFiles()) {
     files.set(stateKey(id), file);
     let state: SessionState | null | undefined = sessions.get(stateKey(id));
@@ -536,7 +595,8 @@ function entries(): Entry[] {
     const readForList = !state;
     if (!state) {
       const hit = fromCache(file);
-      if (hit) {
+      if (hit === "uncached" && !warm) continue;
+      if (hit && hit !== "uncached") {
         out.push(hit);
         continue;
       }
@@ -556,10 +616,7 @@ function entries(): Entry[] {
   if (settled.length || letGo.length) {
     try {
       globalDb.transaction(() => {
-        for (const state of settled) {
-          writeCache.run(state.file, CACHE_VERSION, state.acc.size, state.acc.mtimeMs, state.acc.startedAt ? JSON.stringify(summaryOf(state)) : null, JSON.stringify(totalsOf(state)));
-          state.cachedAt = `${state.acc.size}:${state.acc.mtimeMs}`;
-        }
+        for (const state of settled) writeState(state);
       })();
       for (const state of letGo) sessions.delete(stateKey(state.id));
     } catch (error) {

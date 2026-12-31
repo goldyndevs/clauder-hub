@@ -19,12 +19,32 @@ export interface UsageReading {
  * accounts are asked side by side and each shows as soon as it answers, so a
  * slow or signed-out one never holds the others back.
  */
+const READINGS_KEY = "clauder-hub:usage-readings";
+
+/** The last readings, kept in this browser so the bars show at once after a reload while fresh ones are read. */
+function keptReadings(): Record<string, UsageReading> {
+  try {
+    const value = JSON.parse(localStorage.getItem(READINGS_KEY) ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function keepReadings(readings: Record<string, UsageReading>): void {
+  try {
+    localStorage.setItem(READINGS_KEY, JSON.stringify(readings));
+  } catch {
+    // Just not kept.
+  }
+}
+
 export const useUsage = create<{
   readings: Record<string, UsageReading>;
   pending: Record<string, boolean>;
   load: (profileIds: string[], fresh?: boolean) => Promise<void>;
 }>((set, get) => ({
-  readings: {},
+  readings: keptReadings(),
   pending: {},
   load: async (profileIds, fresh = false) => {
     await Promise.all(
@@ -35,6 +55,7 @@ export const useUsage = create<{
           try {
             const reading = await api.usageOf(id, fresh);
             set((state) => ({ readings: { ...state.readings, [id]: reading } }));
+            if (!reading.error) keepReadings(get().readings);
           } catch (error) {
             set((state) => ({ readings: { ...state.readings, [id]: { profileId: id, at: new Date().toISOString(), items: [], error: (error as Error).message } } }));
           } finally {

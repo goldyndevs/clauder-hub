@@ -19,7 +19,7 @@ import { projectRoot, runDir, toolVersion, transcriptsDir } from "./paths.js";
 import { addProject, allProjects, getProject, listProjects, removeProject, touchProject } from "./projects.js";
 import { addGoal, deleteGoal, editGoal, office, openGoal, sendBackGoal, setDepartment, startGoal } from "./office.js";
 import { promptDefinitions, renderPrompt, setPrompt } from "./prompts.js";
-import { closeOpenSessions, getSessionRow, hubUrl, listSessions, moveSessionToProfile, openSessionIds, terminalByToken, normaliseSetup, restartSession, sessionSetup, sessionToolset, setSessionSetup, setSessionToolset, startSession, systemPromptFor } from "./sessions.js";
+import { closeOpenSessions, getSessionRow, hubUrl, listSessions, moveSessionToProfile, sessionCounts, openSessionIds, terminalByToken, normaliseSetup, restartSession, sessionSetup, sessionToolset, setSessionSetup, setSessionToolset, startSession, systemPromptFor } from "./sessions.js";
 import { resumeOnStart, setResumeOnStart } from "./resume.js";
 import { hubSettings, saveHubSettings } from "./hubSettings.js";
 import { usageOf, usageOfAll } from "./usage.js";
@@ -84,10 +84,7 @@ hubApi.get(
       let counts = { running: 0, waiting: 0 };
       if (project && info.exists) {
         try {
-          counts = withProject(project, () => {
-            const sessions = listSessions();
-            return { running: sessions.filter((item) => item.live).length, waiting: sessions.filter((item) => item.status === "waiting").length };
-          });
+          counts = withProject(project, sessionCounts);
         } catch (error) {
           console.error(`[projects] ${info.name}:`, (error as Error).message);
         }

@@ -429,10 +429,20 @@ function purposeOf(row: SessionRow | undefined): SessionView["purpose"] {
   return purpose ? { ...purpose, title: purposeTitle(purpose) } : null;
 }
 
+/** What listSessions would count as live and waiting, from the terminals and open questions alone: no transcript read. */
+export function sessionCounts(): { running: number; waiting: number } {
+  const live = new Set(listTerminals().map((terminal) => terminal.sessionId));
+  if (!live.size) return { running: 0, waiting: 0 };
+  const done = new Set((db.prepare("SELECT id FROM sessions WHERE status = 'done'").all() as Array<{ id: string }>).map((row) => row.id));
+  const asking = (db.prepare("SELECT DISTINCT session_id FROM interactions WHERE status = 'open' AND kind IN ('permission', 'question', 'mcp')").all() as Array<{ session_id: string }>).map((row) => row.session_id);
+  return { running: live.size, waiting: asking.filter((id) => live.has(id) && !done.has(id)).length };
+}
+
 export function listSessions(): SessionView[] {
   const rows = new Map((db.prepare("SELECT * FROM sessions").all() as SessionRow[]).map((row) => [row.id, row]));
+  // Only a dialog waits on you. A turn that ended (kind 'turn') leaves the session idle at its prompt; the inbox still lists it.
   const open = new Map(
-    (db.prepare("SELECT session_id, COUNT(*) AS n FROM interactions WHERE status = 'open' GROUP BY session_id").all() as Array<{ session_id: string; n: number }>).map(
+    (db.prepare("SELECT session_id, COUNT(*) AS n FROM interactions WHERE status = 'open' AND kind IN ('permission', 'question', 'mcp') GROUP BY session_id").all() as Array<{ session_id: string; n: number }>).map(
       (row) => [row.session_id, row.n],
     ),
   );
